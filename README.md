@@ -40,11 +40,10 @@ Excluded on purpose:
 - [x] Problem statement and plan
 - [x] 01 · Load and filter the data
 - [x] 02 · Leakage audit and EDA
-- [ ] 03 · Feature engineering
-- [ ] 04 · PD decision tree
-- [ ] 05 · LGD regression tree and expected profit
-- [ ] 06 · Approval cut-off and reason codes
-- [ ] 07 · API and demo app
+- [x] 03 · Features and tuned PD tree
+- [ ] 04 · Calibration, LGD and expected profit
+- [ ] 05 · Approval cut-off and reason codes
+- [ ] 06 · API and demo app
 
 ## Repository structure
 
