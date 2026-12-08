@@ -39,7 +39,7 @@ Excluded on purpose:
 
 - [x] Problem statement and plan
 - [x] 01 · Load and filter the data
-- [ ] 02 · Leakage audit and EDA
+- [x] 02 · Leakage audit and EDA
 - [ ] 03 · Feature engineering
 - [ ] 04 · PD decision tree
 - [ ] 05 · LGD regression tree and expected profit
