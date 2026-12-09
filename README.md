@@ -41,7 +41,7 @@ Excluded on purpose:
 - [x] 01 · Load and filter the data
 - [x] 02 · Leakage audit and EDA
 - [x] 03 · Features and tuned PD tree
-- [ ] 04 · Calibration, LGD and expected profit
+- [x] 04 · Calibration, LGD and expected profit
 - [ ] 05 · Approval cut-off and reason codes
 - [ ] 06 · API and demo app
 
@@ -67,3 +67,12 @@ jupyter lab
 ```
 
 Then open the `notebooks/` folder and run the notebooks in order.
+
+## Results so far (2014 validation loans)
+
+| Step | Result |
+| --- | --- |
+| PD decision tree (depth 10, 177 leaves) | ROC-AUC 0.630, vs 0.615 for an untuned tree and 0.660 for LendingClub's sub-grade |
+| Calibration (isotonic) | Raw scores averaged 48%; calibrated PDs are within about 2 points of the actual default rate in every risk decile (tested on Jul–Dec 2014) |
+| LGD regression tree | MAE 0.1871 vs 0.1875 for the average: losses depend mostly on when borrowers stop paying, which the application does not show |
+| "Approve if expected profit > 0" | $179.2M realised profit vs $180.5M for approving everyone: the 1,909 declined loans were safer than average (adverse selection against LendingClub's pricing) |
