@@ -1,39 +1,21 @@
 # LendingClub Credit-Risk Decisioning with Decision Trees
 
-An end-to-end, explainable credit-risk system. At application time it predicts how likely a borrower is to default and how much would be lost, then approves or declines the loan with stated reasons.
+An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. Every decline comes with up to four plain-English reasons.
 
-## Problem
+> Every modelling choice was made on 2014 loans and written to a file **before** the 2015 test loans were scored, once.
 
-An online lender has to decide, when someone applies, whether to approve an unsecured personal loan. A loan that defaults loses most of its unpaid balance, and a good applicant who is wrongly declined costs the lender its interest income.
+**Contents:** [Highlights](#highlights) · [Problem](#the-problem) · [Data](#data) · [Pipeline](#pipeline) · [Methods](#methods) · [Results](#results) · [Scorecard](#scorecard-against-the-project-brief) · [Lessons](#lessons) · [Limitations](#limitations) · [Next steps](#next-steps) · [Repository](#repository-structure) · [How to run](#how-to-run)
 
-This project estimates each applicant's **probability of default (PD)** and **loss given default (LGD)**, using only information available at application time. It then chooses the approval cut-off that maximises realised profit on loans the model has never seen.
+---
 
-## Approach
+## Highlights
 
-- **Classification tree** (`DecisionTreeClassifier`) predicts PD. Each leaf is a risk segment.
-- **Regression tree** (`DecisionTreeRegressor`) predicts LGD, trained on charged-off loans.
-- **Expected profit** ≈ (1 − PD) × interest income − PD × LGD × loan amount.
-- **Approval cut-off** is chosen on 2014 loans by realised profit, then tested once on 2015 loans.
-- **Reasons**: each declined applicant gets up to four reasons, taken from their path down the tree.
-- **Benchmarks**: approve everyone, and approve by LendingClub's own grade.
-
-## Data
-
-Source: [All Lending Club loan data](https://www.kaggle.com/datasets/wordsforthewise/lending-club) on Kaggle, file `accepted_2007_to_2018Q4.csv.gz`. The data is not stored in this repository: download it and place it in `data/raw/`.
-
-Version 1 uses 36-month loans issued 2010–2015 that reached a final outcome: **612,055 loans, 13.9% of which defaulted**.
-
-| Split | Issue years | Loans | Default rate |
-| --- | --- | --- | --- |
-| Train | 2010–2013 | 166,459 | 12.4% |
-| Validation | 2014 | 162,570 | 13.7% |
-| Test | 2015 | 283,026 | 14.9% |
-
-Excluded on purpose:
-
-- loans still running (no known outcome yet)
-- 690 loans from 2010 marked "Does not meet the credit policy", which were issued under an older policy
-- every column recorded after a loan was issued, such as payments received, which would leak the outcome
+- **Leak-free, out-of-time design.** Trained on 2010–2013, tuned on 2014, tested once on 282,787 loans from 2015. An automated check stops the code if any input column was recorded after a loan was issued.
+- **Risk ranking.** The PD tree, using application data only, scores ROC-AUC **0.630** on 2014 and **0.627** on 2015. A challenger tree that also sees LendingClub's interest rate reaches **0.666**, against **0.679** for LendingClub's own sub-grade.
+- **Calibrated probabilities.** Isotonic calibration, chosen in a fair contest of three methods, brings PDs to within about **2 percentage points** of the actual default rate in every risk decile (2014).
+- **Judged in dollars, not accuracy.** No approval cut-off beat approving everyone: **$180.5M** realised profit in 2014 and **$229.9M** in 2015. On loans LendingClub had already approved and priced, every grade and every model-defined slice was profitable. A naive "approve if expected profit > 0" rule **lost $1.3M** through adverse selection.
+- **The investor's problem.** With money for only 25% of the 2014 loan dollars, picking by the trees earned a **10.3–10.4%** return against **8.8%** for random picking. In 2015 a shift in how risk was priced reversed most of this; **only the challenger beat random picking at every budget in both years**.
+- **Explainable decisions.** Every declined applicant receives 1–4 reasons taken from their own path down the tree (**14,148 of 14,148** in the 2015 demonstration).
 
 ## Project status
 
@@ -42,37 +24,497 @@ Excluded on purpose:
 - [x] 02 · Leakage audit and EDA
 - [x] 03 · Features and tuned PD tree
 - [x] 04 · Calibration, LGD and expected profit
-- [ ] 05 · Approval cut-off and reason codes
+- [x] 05 · Approval policies, fixed-budget comparison, 2015 test and reason codes
 - [ ] 06 · API and demo app
+
+---
+
+## The problem
+
+An online lender has to decide, when someone applies, whether to approve an unsecured personal loan. A loan that defaults loses about half of what was lent; a good applicant who is wrongly declined costs the lender the interest it would have earned.
+
+The project answers two questions:
+
+1. **The lender's question: approve or decline?** Using only application-day information, estimate PD and LGD, combine them into expected profit, and find the approval rule that earns the most on loans the model has never seen.
+2. **The investor's question: which loans to fund?** LendingClub's investors could not fund every approved loan. With a fixed budget, which way of picking loans earns the best return per dollar?
+
+Both are compared with simple benchmarks: approve everyone, LendingClub's own grades, highest interest rate first, and random picking.
+
+---
+
+## Data
+
+Source: [All Lending Club loan data](https://www.kaggle.com/datasets/wordsforthewise/lending-club) on Kaggle, file `accepted_2007_to_2018Q4.csv.gz` (374 MB). The data is not stored in this repository: download it and place it in `data/raw/`.
+
+| Step | Loans |
+| --- | --- |
+| Accepted loans in the Kaggle file, 2007–2018 | ≈ 2.26 million |
+| 36-month loans issued 2010–2015 with a final outcome | **612,055** (13.9% defaulted) |
+| Individual applications only (239 joint applications removed, all from 2015) | **611,816** |
+
+- **Target:** `default = 1` for *Charged Off* and *Default*, `0` for *Fully Paid*.
+- **Why 36-month loans from 2010–2015:** every one of them had time to finish before the data ends in 2018, so no loan's outcome is cut short.
+
+**Out-of-time split.** The model learns from the past and is tested on the future, as it would be in production:
+
+| Split | Issue years | Loans | Default rate | Used for |
+| --- | --- | --- | --- | --- |
+| Train | 2010–2013 | 166,459 | 12.39% | Growing and pruning the trees |
+| Validation | 2014 | 162,570 | 13.73% | Tuning, calibration, cut-offs, every choice |
+| Test | 2015 | 282,787 | 14.88% | One final check, after every choice was frozen |
+
+Risk rose every year, so the models always face a riskier future than the one they learned from.
+
+**Excluded on purpose**
+
+- loans still running, because their outcome is not known yet
+- 690 loans from 2010 marked "Does not meet the credit policy", which were issued under an older policy
+- joint applications (239, all in 2015), which follow a different decision process
+- every column recorded after a loan was issued, such as payments received, which would leak the outcome
+
+**Column roles** (from the leakage audit in notebook 02)
+
+| Role | Columns |
+| --- | --- |
+| Model input: loan | `loan_amnt`, `purpose` |
+| Model input: applicant | `annual_inc`, `dti`, `home_ownership`, `verification_status`, `emp_length` → `emp_years` + `emp_length_missing` |
+| Model input: credit report | FICO range → `fico`, `earliest_cr_line` → `credit_history_months`, `inq_last_6mths`, `delinq_2yrs`, `mths_since_last_delinq`, `total_acc`, `revol_bal`, `revol_util`, `pub_rec`, `pub_rec_bankruptcies` |
+| Engineered | `loan_to_income` = loan amount ÷ annual income |
+| Benchmark and profit only | `grade`, `sub_grade`, `int_rate`, `installment` (`int_rate` is also an input to the challenger tree) |
+| **Never an input:** recorded after issue | `funded_amnt`, `total_pymnt`, `total_rec_prncp`, `total_rec_int`, `total_rec_late_fee`, `recoveries`, `collection_recovery_fee`, `last_pymnt_amnt`, `last_fico_range_high/low` |
+| Not an input | `id`, `issue_d`, `loan_status`, `term`, `addr_state` (location is kept out on purpose) |
+
+---
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    raw["Kaggle file<br/>≈2.26M accepted loans"] --> n01["01 · Load and filter<br/>612,055 loans"]
+    n01 --> n02["02 · Leakage audit, EDA<br/>column roles, time split"]
+    n02 --> n03["03 · PD tree<br/>160 trees tuned on 2014"]
+    n03 --> n04["04 · Calibration, LGD,<br/>expected profit"]
+    n04 --> n05["05 · Policies, budget test,<br/>frozen 2015 test, reasons"]
+    n05 --> n06["06 · API and demo<br/>(next)"]
+```
+
+How one application is scored:
+
+```mermaid
+flowchart LR
+    app["Application<br/>19 features"] --> pdt["PD tree<br/>depth 10, 177 leaves"]
+    pdt --> cal["Isotonic calibration"] --> pd["PD"]
+    app --> lgdt["LGD tree<br/>depth 4, 15 leaves"] --> lgd["LGD"]
+    app --> loan["Loan formula<br/>amount, rate, 36 months"] --> int["Interest if repaid"]
+    pd --> ep["Expected profit<br/>(1 − PD) × interest − PD × LGD × amount"]
+    lgd --> ep
+    int --> ep
+    pdt --> why["Reason codes<br/>from the applicant's path"]
+    ep --> dec["Approve, pick or decline"]
+    why --> dec
+```
+
+| Notebook | What it does | Key outputs |
+| --- | --- | --- |
+| `01_load_and_filter` | Reads the 374 MB file in 200,000-row chunks, keeps 40 columns in named groups, keeps 36-month loans from 2010–2015 with a final outcome, and runs sanity checks | 612,055 loans × 42 columns |
+| `02_leakage_audit_and_eda` | Gives every column a role, demonstrates leakage, sets the time split and the benchmark, engineers features, charts default rates by decile and category, checks missing values, and ranks single features by ROC-AUC | Honest baseline 0.615; sub-grade benchmark 0.660; decision log |
+| `03_features_and_pd_tree` | One-hot + tree pipeline; tests `mort_acc` two ways; tunes 160 trees on 2014; impurity and permutation importance; the tree's first rules and picture; calibration check | PD tree v1: ROC-AUC 0.630, 177 leaves |
+| `04_calibration_lgd_and_profit` | Calibration contest; LGD regression tree vs the average; interest from the loan formula; expected vs realised profit; a first money rule | Isotonic PDs; LGD ≈ 52%; "expected profit > 0" loses $1.3M |
+| `05_policies_test_and_reasons` | Shared module; four approval policies; challenger tree with the interest rate; fixed-budget comparison; freeze; one-time 2015 test; reason codes | `policies_frozen.json`, `final_results.json` |
+
+---
+
+## Methods
+
+### 1. Leakage control
+
+- Every column was given a role before any model was trained (table above).
+- **Demonstration (notebook 02):** a depth-4 tree on 13 honest numeric columns scores ROC-AUC **0.615** on 2014. The same tree with five post-issue columns added (`total_rec_prncp`, `total_pymnt`, `recoveries`, `last_pymnt_amnt`, `last_fico_range_high`) scores far higher. That score could never exist on application day.
+- **Automated check (notebook 05):** an `assert` stops the notebook if any model input appears in the list of post-issue columns. Both models pass (19 and 20 inputs).
+
+### 2. Features
+
+- `fico` is the middle of the reported FICO range; `emp_years` comes from `emp_length`; `credit_history_months` is the months between the first credit line and the loan; `loan_to_income` is the loan amount ÷ annual income.
+- **A blank employment length is a signal, not just missing data:** these borrowers default more, so `emp_length_missing` is kept as its own 0/1 flag.
+- **Categories** (`purpose`, `home_ownership`, `verification_status`) are one-hot encoded inside the pipeline, learned from training loans only. Purposes with fewer than 1,000 training loans are merged, and categories never seen before go to the same "infrequent" group. That gives 19 features → **35 model columns**.
+- **Missing numbers are left as they are:** scikit-learn (≥ 1.3) trees learn at each split which side missing values should go.
+- **`mort_acc` was tested two ways.** It is mostly missing before 2012 because LendingClub had not started recording it, which describes the calendar rather than the borrower.
+  - Option A (drop the column, 166,459 loans): ROC-AUC 0.6301.
+  - Option B (keep it, 137,867 loans where it is recorded): 0.6320.
+  - The rule fixed in advance required B to win by ≥ 0.002. It won by 0.0019, so **A was chosen**. B's small edge may come from its newer training loans rather than from `mort_acc`.
+
+### 3. PD tree (`DecisionTreeClassifier`)
+
+- **Grid:** `max_depth` {4, 6, 8, 10, 12} × `min_samples_leaf` {250, 500, 1000, 2000} × `ccp_alpha` {0, 0.00005} × `class_weight` {None, balanced}. That is 80 settings × 2 `mort_acc` options = **160 trees**.
+- **Tuning:** each tree is fitted on 2010–2013 and scored on 2014, which acts as a single later fold instead of shuffled cross-validation.
+- **Chosen:** depth 10, leaves of at least 250 loans, `ccp_alpha` 0.00005, balanced class weights, giving **177 leaves**. ROC-AUC is 0.6661 on training and 0.6301 on validation, a gap of only 0.036.
+- The tree combines **pre-pruning** (depth, leaf size) with **post-pruning** (cost-complexity), and each leaf holds about 940 training loans on average.
+
+### 4. Calibration
+
+Balanced class weights count every default about 7 times during training, so the raw scores averaged **47.9%** against an actual **13.7%**. Three fixes were compared, each fitted on January–June 2014 (71,955 loans) and judged on July–December 2014 (90,615 loans):
+
+- **Undo the weights:** logit(PD) = logit(score) + logit(12.4%). This is exact maths with nothing learned, but it cannot see drift.
+- **Platt scaling:** logit(PD) = a × logit(score) + b, with a and b learned from 2014.
+- **Isotonic regression:** any rising step function from score to probability, learned from 2014.
+
+<details>
+<summary>Calibration contest results (July–December 2014)</summary>
+
+| Method | Average PD | Actual | Brier | Log loss | ROC-AUC |
+| --- | --- | --- | --- | --- | --- |
+| Raw scores | 47.96% | 14.13% | 0.2427 | 0.6749 | 0.6297 |
+| Undo the weights | 12.91% | 14.13% | 0.1185 | 0.3963 | 0.6297 |
+| Platt scaling | 13.25% | 14.13% | 0.1184 | 0.3948 | 0.6297 |
+| **Isotonic** | 13.23% | 14.13% | **0.1183** | **0.3946** | 0.6302 |
+
+For reference, predicting the true July–December rate (14.13%) for everyone would score a Brier of 0.1213.
+
+</details>
+
+Isotonic won (lowest Brier) and was refitted on all of 2014.
+
+### 5. Loss given default (`DecisionTreeRegressor`)
+
+```
+LGD = (funded_amnt − total_rec_prncp − recoveries + collection_recovery_fee) / funded_amnt
+```
+
+- **Training data:** defaulted loans only (20,622 in 2010–2013), with `criterion="squared_error"`, which is variance reduction. The tree still predicts for **every** applicant: *if this loan defaults, what share would be lost?*
+- **Grid:** 40 settings (`max_depth` 2–8, `min_samples_leaf` 250–2000, `ccp_alpha` {0, 0.0001}), scored by MAE on 2014 defaults.
+- **Rule from the brief:** use the tree only if it beats the training average.
+
+### 6. Expected and realised profit
+
+```
+monthly payment     = amount × r / (1 − (1 + r)^−36),   r = yearly rate ÷ 12
+interest if repaid  = 36 × monthly payment − amount
+expected loss       = PD × LGD × amount
+expected profit     = (1 − PD) × interest if repaid − expected loss
+expected return     = expected profit ÷ amount
+realised profit     = total_rec_prncp + total_rec_int + total_rec_late_fee + recoveries
+                      − collection_recovery_fee − funded_amnt
+```
+
+- The payment formula reproduces LendingClub's own `installment` **within $1 for 100% of 2014 loans**.
+- Expected profit deliberately ignores early repayment, fees, the time value of money and interest paid by defaulters before they stopped. Decisions are therefore always **judged by realised profit**, and expected profit only has to rank loans well.
+
+### 7. Approval policies (tuned on 2014)
+
+| Policy | Rule | Setting chosen on 2014 |
+| --- | --- | --- |
+| 1 · Approve everyone | Approve every application | None |
+| 2 · Grade cut-off | Approve grades A to X | The best last grade (A–G) |
+| 3 · PD tree v1 | Approve if expected return ≥ a cut-off | The cut-off, swept from 100% down to 30% approval in 1% steps, plus LGD tree vs average |
+| 4 · Challenger | Same rule; PD tree that also sees `int_rate` | Tree settings (48 tuned) and the cut-off |
+
+The challenger reflects an **investor's** decision on LendingClub. The interest rate was set when a loan was listed, before anyone funded it, so it is known in advance and is not a leak.
+
+### 8. Fixed-budget comparison
+
+An investor can fund only **25%, 50% or 75% of the loan dollars**. Each strategy sorts loans its own way and funds from the top until the budget runs out:
+
+- safest grades first
+- highest interest rate first
+- PD tree v1 (highest expected return first)
+- challenger (highest expected return first)
+- random picking (the market average)
+
+The score is **realised return per dollar** (profit ÷ dollars lent, over the loans' roughly three-year life). Ties are broken at random with a fixed seed, and nothing is tuned.
+
+### 9. Pre-registration
+
+Every policy, cut-off, model setting and budget rule was written to `models/policies_frozen.json` before 2015 was scored. The 2015 loans were then used once. Ties were broken by listing order and are documented: all four policies tied in 2014, so PD tree v1 is the reference tree policy.
+
+### 10. Reason codes
+
+1. Compute the **real (unweighted) default rate** of the training loans at every node of the PD tree.
+2. Follow each declined applicant's path from root to leaf. Every split that moved them into a riskier node becomes a candidate reason, worth the **rise** in default rate.
+3. Keep each feature once (at its biggest rise), rank by rise, and return **at most four**. This follows [Regulation B commentary](https://www.consumerfinance.gov/rules-policy/regulations/1002/Interp-9/): give the principal reasons, because more than four is unlikely to help the applicant.
+4. An applicant with no risk-raising split is labelled "declined for pricing" (the interest does not cover the expected loss).
+
+### 11. Shared code: `src/credit_risk.py`
+
+Notebook 05 and the upcoming API import one module, so a loan is always scored exactly as it was tested.
+
+| Function | Purpose |
+| --- | --- |
+| `split_loans` | Applies the modelling decisions and returns train / 2014 / 2015 |
+| `make_pd_model` | One-hot encoder + decision tree pipeline |
+| `fit_calibrator`, `apply_calibrator` | Undo-weights, Platt and isotonic calibration |
+| `interest_if_repaid`, `loss_given_default`, `realised_profit` | The loan maths |
+| `score` | PD, LGD, expected loss, expected profit and expected return for any table of applicants |
+| `node_default_rates`, `reason_codes`, `describe_condition` | Plain-English reasons from each applicant's tree path |
+| `POST_ISSUE`, `subgrade_rank` | The leakage list and LendingClub's benchmark order |
+
+---
+
+## Results
+
+### Risk ranking
+
+| Model | ROC-AUC 2014 | ROC-AUC 2015 | Avg precision 2014 | Avg precision 2015 |
+| --- | --- | --- | --- | --- |
+| Untuned depth-4 tree (notebook 02) | 0.615 | – | – | – |
+| **PD tree v1** (application data, 177 leaves) | **0.630** | **0.627** | 0.199 | 0.212 |
+| Challenger (+ interest rate, depth 6, 50 leaves) | 0.659 | 0.666 | 0.219 | 0.242 |
+| LendingClub sub-grade (benchmark) | 0.660 | 0.679 | 0.216 | 0.251 |
+
+Random guessing scores an average precision equal to the default rate (0.137 in 2014, 0.149 in 2015).
+
+- **Ranking held up on the unseen year:** v1 lost only 0.003, and the challenger improved.
+- **Adding the interest rate gained +0.029**, about twice what all the tuning gained. Once the tree knows LendingClub's price, the 19 application features add almost nothing beyond it (0.6593 vs 0.6596 in 2014).
+
+### What drives risk
+
+| Feature | Share of impurity reduction | ROC-AUC drop when shuffled (2014) |
+| --- | --- | --- |
+| FICO score | 38% | 0.053 |
+| Annual income | 22% | 0.034 |
+| Credit inquiries, last 6 months | 7% | 0.012 |
+| Loan-to-income ratio | 6% | 0.009 |
+| Debt-to-income ratio | 5% | 0.010 |
+
+- **Permutation importance on unseen 2014 loans** confirms the impurity ranking. `pub_rec` and `delinq_2yrs` were never used.
+- **The first two questions are FICO ≤ 709 and income ≤ about $61–66k.** Together they split training borrowers into four groups that default at **5.7%, 9.8%, 11.0% and 16.9%**. The riskiest group is also the largest (42% of borrowers).
+- **Income can offset a lower score:** borrowers with FICO ≤ 709 but income above $65.6k default at 11.0%, close to high-FICO, lower-income borrowers (9.8%).
+
+### Calibration
+
+| | Average PD | Actual default rate | By decile |
+| --- | --- | --- | --- |
+| 2014 (July–December, out of sample) | 13.2% | 14.1% | 5.1% → 22.9% predicted vs 5.3% → 24.2% actual |
+| 2015 (test) | 13.5% | 14.9% | 5.0% → 23.4% predicted vs 5.5% → 25.0% actual |
+
+- **The order is always right:** the actual rate rises in every decile, and the riskiest tenth defaults **4.6×** as often as the safest (2015).
+- **The level lags drift:** PDs calibrated on 2014 run about 1.4 points low on the riskier 2015 loans. The challenger, which reads risk partly from the rate, runs lower still (12.3%).
+
+### Loss given default
+
+| | Train 2010–13 | 2014 | 2015 |
+| --- | --- | --- | --- |
+| Defaulted loans | 20,622 | 22,315 | 42,089 |
+| Average LGD | 52.4% | 50.7% | 52.1% |
+| MAE: training average | – | 0.1875 | 0.1926 |
+| MAE: LGD tree (depth 4, 15 leaves) | – | 0.1871 | 0.1923 |
+
+- **LGD spans almost 0–100%** and depends mainly on **when** the borrower stops paying. Stopping after 12 payments still leaves about 71% of a 13% loan unpaid; stopping after 30 leaves about 20%. The application cannot show that timing.
+- **The tree only matched the average.** Its first split, recent inquiries (0: 50.2% vs 1+: 54.1%), explains under 1% of the variance.
+- **Default frequency drifted (12.4% → 13.7% → 14.9%), but loss severity did not (≈ 52%).**
+
+### Approve or decline
+
+**Every LendingClub grade was profitable in 2014:**
+
+| Grades approved | Share of loans | Realised profit |
+| --- | --- | --- |
+| A | 21.7% | $38.4M |
+| A–B | 54.6% | $103.4M |
+| A–C | 81.7% | $152.4M |
+| A–D | 94.3% | $172.9M |
+| A–E | 98.7% | $178.8M |
+| A–F | 99.9% | $180.3M |
+| **A–G (everyone)** | 100% | **$180.5M** |
+
+Each grade earned roughly $800–1,200 per loan. Lending only to grades A–C would have cost **$28M**.
+
+**All four policies chose to approve everyone:**
+
+| | 2014 | 2015 |
+| --- | --- | --- |
+| Realised profit (every policy) | $180.51M | $229.91M |
+| Profit per loan | $1,110 | $813 (−27%) |
+| Default rate | 13.73% | 14.88% |
+
+Both tree curves rose all the way to 100% approval: every slice they would have declined still made money overall. At the same approval share, though, both trees earned more than the grade cut-offs.
+
+**The naive rule and adverse selection (notebook 04).** "Approve if expected profit > 0" declined 1,909 loans (1.2%) that made **$1.30M** and defaulted at only **11.9%**, below the 13.7% average. Sorting 2014 loans into tenths by expected profit shows why:
+
+| Group (by expected profit) | Average loan | Average rate | Predicted PD | Actual default rate | Realised profit per loan |
+| --- | --- | --- | --- | --- | --- |
+| 1 (lowest) | $6,606 | 10.6% | 18.2% | 12.1% | $459 |
+| 5 | $9,965 | 12.4% | 13.6% | 14.0% | $798 |
+| 10 (highest) | $26,817 | 14.9% | 11.7% | 15.9% | $2,826 |
+
+- Expected profit is driven largely by **loan size**.
+- **The PD tree was wrong exactly where it disagreed with LendingClub's pricing.** In group 1, low rates mean LendingClub judged the borrowers safe while the tree judged them risky; in group 10 it was the other way round. **LendingClub was closer to the truth both times.**
+
+**Early repayment explains why expected profit was optimistic** ($1,306 expected vs $1,110 realised per loan in 2014). Repaid borrowers paid a median of 94% but an average of only **80%** of their scheduled interest, and 45% paid under 90%.
+
+### Picking loans under a budget
+
+**Realised return per dollar (%), over the loans' life:**
+
+| Strategy | 2014: 25% | 50% | 75% | 2015: 25% | 50% | 75% |
+| --- | --- | --- | --- | --- | --- | --- |
+| Safest grades first | 7.56 | 8.54 | 8.89 | **6.80** | **7.02** | **6.95** |
+| Highest interest rate first | 8.80 | 9.19 | 9.25 | 4.58 | 5.71 | 6.21 |
+| PD tree v1 | 10.34 | 9.87 | 9.33 | 5.79 | 6.29 | 6.41 |
+| **Challenger** | **10.44** | **10.07** | **9.37** | 6.64 | 6.64 | 6.60 |
+| Random picking (market) | 8.82 | 8.82 | 8.82 | 6.35 | 6.35 | 6.35 |
+
+**Extra profit vs random picking, 2015 ($ millions):**
+
+| Strategy | 25% | 50% | 75% |
+| --- | --- | --- | --- |
+| Safest grades first | +4.08 | +12.05 | +16.40 |
+| Highest interest rate first | −16.03 | −11.54 | −3.81 |
+| PD tree v1 | −5.03 | −1.16 | +1.75 |
+| **Challenger** | **+2.58** | **+5.17** | **+6.87** |
+
+- **In 2014, both trees beat every simple rule.** They picked loans whose rate was high **relative to** their predicted risk, and their advantage was largest when money was tightest.
+- **In 2015, the trade-off between rate and risk shifted.** Risky, high-rate loans no longer earned enough to cover their defaults: "highest rate first" became the worst strategy and "safest first" the best. PD tree v1, which leaned towards high-rate loans, fell below random at 25% and 50%.
+- **Risk ranking stayed stable while profit did not,** so the reversal came from **pricing**, not from the risk model.
+- **The challenger was the only strategy above random picking at every budget in both years.**
+
+### Explanations
+
+| Reasons per declined applicant | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Applicants (2015 demonstration, 14,148 declines) | 3 | 211 | 2,051 | 11,883 |
+
+No policy declined anyone, so the 5% of 2015 applicants with the lowest expected return were treated as declined to demonstrate the method. All 14,148 received 1–4 reasons, and none was declined for pricing alone.
+
+<details>
+<summary>Most common reasons</summary>
+
+| Feature | In the reasons of | As the main reason | Average rise in default rate |
+| --- | --- | --- | --- |
+| FICO score | 98.9% | 736 | 2.2 pts |
+| Annual income | 90.1% | 1,041 | 2.3 pts |
+| Loan-to-income ratio | 41.0% | **4,763** | 3.1 pts |
+| Credit inquiries, last 6 months | 40.3% | 690 | 2.5 pts |
+| Debt-to-income ratio | 31.9% | 2,916 | 3.1 pts |
+| Home ownership | 20.7% | 78 | 2.0 pts |
+| Revolving balance | 10.6% | 972 | 4.4 pts |
+| Years in current job | 7.3% | 997 | 6.7 pts |
+| Employment length not given | 1.4% | 193 | 7.1 pts |
+
+The rises match the tree itself: FICO ≤ 709 moves the training default rate from 12.4% to 14.6% (+2.2), and income ≤ $65.6k then moves it to 16.9% (+2.3).
+
+</details>
+
+**Example: a real 2015 applicant**
+
+| | |
+| --- | --- |
+| Loan | $9,600 at 13.33% for 36 months (sub-grade C3); $325 a month; $2,100 interest if repaid |
+| Model | PD 26.6%, LGD 55.9% → expected loss ≈ $1,427, expected profit ≈ **$112** (1.2% of the loan) |
+| Reasons | 1. Loan-to-income ratio above 0.27 (the loan is more than 27% of yearly income) · +3.0 pts<br/>2. Annual income of $41,749 or less · +2.4 pts<br/>3. One or more credit inquiries in the last 6 months · +2.4 pts<br/>4. FICO score of 684 or less · +2.3 pts |
+| What happened | Defaulted after about 29 monthly payments' worth; realised profit **−$233** (actual LGD ≈ 23%) |
+
+The model was right that this borrower was risky, but wrong about the cost: a late default leaves little unpaid, and nobody can see that timing on application day.
+
+---
+
+## Scorecard against the project brief
+
+| Success measure | Target | Result | Verdict |
+| --- | --- | --- | --- |
+| Realised profit (main) | A tree policy earns more than approve-everyone and the grade policy on 2015 | All four policies approved everyone: $229.9M each | ❌ Not met (tie) |
+| Risk ranking | ROC-AUC and average precision on 2015, reported next to the sub-grade (0.679) | v1 0.627 / 0.212; challenger 0.666 / 0.242 | ⚠️ Below the benchmark; challenger within 0.013 |
+| Calibration | Predicted PD lines up with the actual rate in each segment | 2014: within about 2 pts per decile. 2015: about 1.4 pts low in every decile | ⚠️ Partly met |
+| Loss prediction | LGD MAE on 2015 below the average | 0.1923 vs 0.1926 | ✅ Met, by a negligible margin |
+| Stability | No large drop from 2014 to 2015 | Ranking stable (0.630 → 0.627); budget advantage not stable | ⚠️ Partly met |
+| Explainability | Every decline has 1–4 reasons | 14,148 of 14,148 | ✅ Met |
+| No leakage | Zero post-issue inputs, checked automatically | Check passes for both models | ✅ Met |
+
+The headline profit target was not met, and the reason is the project's most useful finding: **on loans that LendingClub had already approved and priced, no rule built from these features could find borrowers worth rejecting, and an advantage at picking loans in one year did not survive a change in pricing the next.**
+
+---
+
+## Lessons
+
+1. **Ranking risk is not the same as making money.** The trees kept ranking risk on the unseen year, but profit depended on whether interest rates covered that risk.
+2. **Adverse selection is real.** A weaker model second-guessing a stronger pricer collects its own mistakes: the loans it disliked most were the ones LendingClub had priced correctly.
+3. **Safe is not the same as profitable.** In 2014 every grade made money, and "safest grades first" was the worst way to invest a limited budget.
+4. **Out-of-time testing with frozen choices exposes drift that random splits hide.** The 2014 winner did not survive 2015, and the frozen file proves nothing was adjusted afterwards.
+5. **Drift was in how often loans defaulted, not how much each default cost.** The default rate rose every year, while LGD stayed at about 52%.
+6. **Early repayment matters.** Repaid borrowers paid on average only 80% of the scheduled interest.
+7. **Outcome lag makes calibration hard.** A 36-month loan's outcome is known only three years later, so production models need early-warning signals (such as recent delinquencies) to stay calibrated.
+
+---
+
+## Limitations
+
+- **Accepted loans only.** Rejected applicants are not in the data (no reject inference), so the approve/decline conclusions apply to LendingClub's already-approved population.
+- **Narrow scope.** Only 36-month loans issued 2010–2015 are covered; 60-month loans and later years are not.
+- **Simplified expected profit.** It ignores early repayment, servicing fees, funding costs and the time value of money. Realised profit is not discounted.
+- **Single trees by design.** Ensembles (random forest, gradient boosting) have not been tested yet.
+- **A home advantage on 2014.** Calibration and cut-offs were fitted on 2014, so 2014 results are slightly optimistic; 2015 is the honest test.
+- **Reason codes in demonstration mode.** No policy declined anyone, so reasons were shown for the 5% lowest expected return.
+- **Accountability check not done yet.** `addr_state` is kept out of the inputs, but results have not yet been compared across states.
+
+---
+
+## Next steps
+
+- **06 · API and demo:** a FastAPI endpoint that returns PD, LGD, expected profit, the decision and its reasons; a Streamlit demo page; clearer reason wording (for example, *"the loan is more than 27% of annual income"*).
+- **A prepayment model:** a third tree predicting the share of scheduled interest a borrower will actually pay, to make expected profit realistic.
+- **Drift monitoring and recalibration** using early-delinquency signals instead of waiting three years for outcomes.
+- **Ensemble challengers** (random forest, gradient boosting) to measure how much profit interpretability costs.
+- **Fairness and accountability:** compare approval and error rates across states.
+- **Engineering:** pin package versions, track experiments with MLflow, and package with Docker.
+
+---
 
 ## Repository structure
 
 ```
 lendingclub-credit-risk/
-├── data/              # not in git: raw/ holds the Kaggle file, interim/ the filtered data
-├── notebooks/         # analysis notebooks, run in order
-├── src/               # reusable code
-├── models/            # saved models (not in git)
+├── data/                                    # not in git
+│   ├── raw/accepted_2007_to_2018Q4.csv.gz   # Kaggle download (374 MB)
+│   └── interim/
+│       ├── loans_36m_2010_2015.parquet      # notebook 01: 612,055 × 42
+│       ├── loans_prepared.parquet           # notebook 02: + engineered features and split labels (612,055 × 48)
+│       └── valid_2014_scored.parquet        # notebook 04: PD, LGD, expected and realised profit for every 2014 loan
+├── notebooks/
+│   ├── 01_load_and_filter.ipynb
+│   ├── 02_leakage_audit_and_eda.ipynb
+│   ├── 03_features_and_pd_tree.ipynb
+│   ├── 04_calibration_lgd_and_profit.ipynb
+│   └── 05_policies_test_and_reasons.ipynb
+├── src/
+│   └── credit_risk.py                       # shared scoring, calibration, profit and reason-code code
+├── models/                                  # not in git; recreated by the notebooks
+│   ├── pd_tree_v1.joblib, pd_tree_v1.json                # notebook 03
+│   ├── credit_models_v1.joblib, credit_models_v1.json    # notebook 04: PD tree + isotonic calibrator + LGD tree
+│   ├── credit_models_v2_challenger.joblib                # notebook 05
+│   ├── policies_frozen.json                              # notebook 05: every 2014 choice, written before the 2015 test
+│   └── final_results.json                                # notebook 05: all 2015 results
 ├── requirements.txt
 └── README.md
 ```
 
+---
+
 ## How to run
 
 ```bash
+git clone https://github.com/rssurya08-web/lendingclub-credit-risk.git
+cd lendingclub-credit-risk
 python -m venv .venv
-.venv\Scripts\activate        # Windows (macOS/Linux: source .venv/bin/activate)
+.venv\Scripts\Activate.ps1        # Windows PowerShell (cmd: .venv\Scripts\activate; macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
 jupyter lab
 ```
 
-Then open the `notebooks/` folder and run the notebooks in order.
+If PowerShell blocks the activation script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
-## Results so far (2014 validation loans)
+1. Download `accepted_2007_to_2018Q4.csv.gz` from Kaggle into `data/raw/`.
+2. Run the notebooks **in order, 01 to 05**. Each one saves the files the next one reads.
+3. Expect a few minutes for the slowest steps: reading the raw file in notebook 01, tuning 160 trees in notebook 03, and tuning 48 challenger trees in notebook 05.
 
-| Step | Result |
-| --- | --- |
-| PD decision tree (depth 10, 177 leaves) | ROC-AUC 0.630, vs 0.615 for an untuned tree and 0.660 for LendingClub's sub-grade |
-| Calibration (isotonic) | Raw scores averaged 48%; calibrated PDs are within about 2 points of the actual default rate in every risk decile (tested on Jul–Dec 2014) |
-| LGD regression tree | MAE 0.1871 vs 0.1875 for the average: losses depend mostly on when borrowers stop paying, which the application does not show |
-| "Approve if expected profit > 0" | $179.2M realised profit vs $180.5M for approving everyone: the 1,909 declined loans were safer than average (adverse selection against LendingClub's pricing) |
+### Reproducibility
+
+- Every tree uses `random_state=0`, and the budget tie-breaks use seed 0. A clean "Restart Kernel and Run All" reproduced every number in this README.
+- Notebook 05 re-scores 2014 with the shared module and checks that the profit totals match notebook 04 to the dollar.
+- Saved `.joblib` models must be loaded with the same scikit-learn version that created them; pinning versions is on the next-steps list.
+
+---
+
+## Tech stack
+
+Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · JupyterLab · Git/GitHub
+
+**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · drift analysis · explainable decisions with reason codes · shared, reusable scoring code
