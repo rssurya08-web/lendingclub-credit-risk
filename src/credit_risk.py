@@ -1,6 +1,6 @@
 """Shared code for the LendingClub credit-risk project.
 
-Notebook 05 onwards and the API import this file, so every step that scores a loan
+Notebooks 05-06, the API and the demo import this file, so every step that scores a loan
 is written once. Everything here uses only what is known on the application day,
 except realised_profit, which judges decisions afterwards.
 """
@@ -133,28 +133,92 @@ FRIENDLY = {
 }
 CATEGORY_LABEL = {"purpose": "loan purpose", "home_ownership": "home ownership",
                   "verification_status": "income verification"}
-MONEY = {"annual_inc", "loan_amnt", "revol_bal"}
-WHOLE_NUMBERS = {"fico", "inq_last_6mths", "credit_history_months", "emp_years", "mths_since_last_delinq",
-                 "delinq_2yrs", "pub_rec", "pub_rec_bankruptcies", "total_acc", "mort_acc"}
+# Plain-English wording for one split: (text if the applicant went left "<= cut", text if right "> cut")
+_WHOLE = {
+    "fico": ("FICO score of {a} or lower", "FICO score of {b} or higher"),
+    "inq_last_6mths": ("{a} or fewer credit inquiries in the last 6 months",
+                       "{b} or more credit inquiries in the last 6 months"),
+    "delinq_2yrs": ("{a} or fewer delinquencies in the last 2 years", "{b} or more delinquencies in the last 2 years"),
+    "pub_rec": ("{a} or fewer public records", "{b} or more public records"),
+    "pub_rec_bankruptcies": ("{a} or fewer bankruptcies on record", "{b} or more bankruptcies on record"),
+    "total_acc": ("{a} or fewer credit accounts in total", "{b} or more credit accounts in total"),
+    "mort_acc": ("{a} or fewer mortgage accounts", "{b} or more mortgage accounts"),
+    "emp_years": ("{a} or fewer years in the current job", "{b} or more years in the current job"),
+    "mths_since_last_delinq": ("last delinquency {a} months ago or less", "last delinquency {b} or more months ago"),
+}
+_NONE = {  # wording when the cut is "0 or fewer"
+    "inq_last_6mths": "no credit inquiries in the last 6 months",
+    "delinq_2yrs": "no delinquencies in the last 2 years",
+    "pub_rec": "no public records",
+    "pub_rec_bankruptcies": "no bankruptcies on record",
+    "mort_acc": "no mortgage accounts",
+    "emp_years": "less than 1 year in the current job",
+}
+_PERCENT = {  # stored as percentages: 16.67 means 16.67%
+    "dti": ("debt-to-income ratio of {v}% or less", "debt-to-income ratio above {v}%"),
+    "revol_util": ("credit card utilisation of {v}% or less", "credit card utilisation above {v}%"),
+    "int_rate": ("interest rate of {v}% or less", "interest rate above {v}%"),
+}
+_MONEY = {
+    "annual_inc": ("annual income of ${m} or less", "annual income above ${m}"),
+    "loan_amnt": ("loan amount of ${m} or less", "loan amount above ${m}"),
+    "revol_bal": ("revolving balance of ${m} or less", "revolving balance above ${m}"),
+}
+_MISSING = {
+    "emp_years": "years in the current job not given",
+    "mths_since_last_delinq": "no delinquency on record",
+    "revol_util": "credit card utilisation not reported",
+    "dti": "debt-to-income ratio not reported",
+    "credit_history_months": "length of credit history not reported",
+    "pub_rec_bankruptcies": "bankruptcy record not reported",
+    "loan_to_income": "income not reported",
+}
+_HOME = {"RENT": ("does not rent their home", "rents their home"),
+         "MORTGAGE": ("does not have a mortgage", "has a mortgage"),
+         "OWN": ("does not own their home outright", "owns their home outright"),
+         "infrequent_sklearn": ("rents, owns or has a mortgage", "has a less common housing situation")}
+_VERIFY = {"Verified": ("income not fully verified", "income verified by LendingClub"),
+           "Source Verified": ("income source not verified", "income source verified"),
+           "Not Verified": ("income verified in some way", "income not verified")}
 
 
 def describe_condition(column, went_left, threshold, value_missing):
-    """Turn one split on an applicant's path into plain English."""
-    for cat, label in CATEGORY_LABEL.items():
-        if column.startswith(cat + "_"):
-            value = column[len(cat) + 1:]
-            value = "a rare category" if value == "infrequent_sklearn" else value.replace("_", " ")
-            return f"{label} is not {value}" if went_left else f"{label} is {value}"
+    """Turn one split on an applicant's path into a plain-English sentence."""
+    side = 0 if went_left else 1
+    if column.startswith("purpose_"):
+        value = column[len("purpose_"):]
+        if value == "infrequent_sklearn":
+            return ("loan purpose is a common one", "loan purpose is a less common one")[side]
+        value = value.replace("_", " ")
+        return f"loan purpose is not {value}" if went_left else f"loan purpose is {value}"
+    if column.startswith("home_ownership_"):
+        value = column[len("home_ownership_"):]
+        return _HOME.get(value, (f"home ownership is not {value}", f"home ownership is {value}"))[side]
+    if column.startswith("verification_status_"):
+        value = column[len("verification_status_"):]
+        return _VERIFY.get(value, (f"income verification is not {value}", f"income verification is {value}"))[side]
     if column == "emp_length_missing":
-        return "employment length given" if went_left else "employment length not given"
-    label = FRIENDLY.get(column, column)
+        return ("employment length given", "employment length not given")[side]
     if value_missing:
-        return f"{label} not reported"
-    if column in MONEY:
-        return f"{label} of ${threshold:,.0f} or less" if went_left else f"{label} above ${threshold:,.0f}"
-    if column in WHOLE_NUMBERS:
-        cut = int(np.floor(threshold))
-        return f"{label} of {cut} or less" if went_left else f"{label} of {cut + 1} or more"
+        return _MISSING.get(column, f"{FRIENDLY.get(column, column)} not reported")
+    if column == "loan_to_income":
+        p = threshold * 100
+        p = f"{p:.0f}" if p >= 10 else f"{p:.1f}"
+        return (f"loan amount is {p}% of annual income or less", f"loan amount is more than {p}% of annual income")[side]
+    if column == "credit_history_months":
+        a = int(np.floor(threshold))
+        return (f"credit history of {a} months (about {a / 12:.0f} years) or less",
+                f"credit history of {a + 1} months (about {(a + 1) / 12:.0f} years) or more")[side]
+    if column in _MONEY:
+        return _MONEY[column][side].format(m=f"{threshold:,.0f}")
+    if column in _PERCENT:
+        return _PERCENT[column][side].format(v=f"{threshold:.1f}")
+    if column in _WHOLE:
+        a = int(np.floor(threshold))
+        if went_left and a == 0 and column in _NONE:
+            return _NONE[column]
+        return _WHOLE[column][side].format(a=a, b=a + 1)
+    label = FRIENDLY.get(column, column)
     return f"{label} of {threshold:.2f} or less" if went_left else f"{label} above {threshold:.2f}"
 
 
@@ -202,4 +266,104 @@ def reason_codes(pipeline, X, node_rates, max_reasons=4):
             text = describe_condition(columns[f], went_left, t.threshold[parent], np.isnan(Xt[i, f]))
             best[base] = {"feature": FRIENDLY.get(base, CATEGORY_LABEL.get(base, base)), "reason": text, "rise": rise}
         results.append(sorted(best.values(), key=lambda r: -r["rise"])[:max_reasons])
+    return results
+
+
+# ---------------------------------------------------------------- serving (notebook 06, the API and the demo)
+# The API's field names, and the model column each one feeds
+APPLICATION_FIELDS = {
+    "loan_amount": "loan_amnt",
+    "interest_rate": "int_rate",
+    "purpose": "purpose",
+    "annual_income": "annual_inc",
+    "debt_to_income": "dti",
+    "fico_score": "fico",
+    "employment_years": "emp_years",
+    "home_ownership": "home_ownership",
+    "income_verification": "verification_status",
+    "credit_history_years": "credit_history_months",  # converted to months
+    "inquiries_last_6_months": "inq_last_6mths",
+    "delinquencies_last_2_years": "delinq_2yrs",
+    "months_since_last_delinquency": "mths_since_last_delinq",
+    "public_records": "pub_rec",
+    "bankruptcies": "pub_rec_bankruptcies",
+    "total_credit_accounts": "total_acc",
+    "revolving_balance": "revol_bal",
+    "credit_card_utilisation": "revol_util",
+}
+TEXT_FIELDS = {"purpose", "home_ownership", "income_verification"}
+
+
+def application_features(applications):
+    """Turn applications written with the API's field names into the model's columns.
+
+    Rebuilds exactly what notebooks 02-03 built: credit history in months, loan-to-income,
+    the missing-employment flag and the merged home-ownership category. Missing optional
+    values stay missing, as they were in training.
+    """
+    apps = pd.DataFrame(applications)
+    missing = [f for f in APPLICATION_FIELDS if f not in apps.columns]
+    if missing:
+        raise ValueError(f"Missing application fields: {missing}")
+    X = pd.DataFrame(index=apps.index)
+    for field, column in APPLICATION_FIELDS.items():
+        X[column] = apps[field] if field in TEXT_FIELDS else pd.to_numeric(apps[field], errors="coerce")
+    X["credit_history_months"] = X["credit_history_months"] * 12
+    X["home_ownership"] = X["home_ownership"].replace({"NONE": "OTHER", "ANY": "OTHER"})
+    X["loan_to_income"] = X["loan_amnt"] / X["annual_inc"].where(X["annual_inc"] > 0)
+    X["emp_length_missing"] = X["emp_years"].isna().astype(int)
+    return X
+
+
+def risk_bands(pd_values, bundle):
+    """Risk band from 1 (safest tenth of 2014 loans by PD) to 10 (riskiest tenth).
+
+    Isotonic calibration gives many applicants exactly the same PD (one step). Each step gets
+    the band of its middle percentile, so applicants with the same PD always share a band and
+    a large step cannot squeeze a neighbouring band to nothing.
+    """
+    pd_values = np.asarray(pd_values, dtype=float)
+    if "pd_steps" in bundle:
+        steps = bundle["pd_steps"]
+        percentile = np.interp(pd_values, steps["values"], steps["mid_percentile"])
+        return np.minimum(10, (percentile * 10).astype(int) + 1)
+    return np.searchsorted(bundle["pd_band_edges"], pd_values, side="right") + 1  # older bundles
+
+
+def decide(applications, bundle, min_expected_return=0.0):
+    """Score applications and turn each one into a decision with reasons.
+
+    A loan whose expected return reaches min_expected_return is approved. Any other loan is
+    referred to an underwriter instead of being declined automatically, because in the
+    2014-2015 backtests no automatic decline rule earned more than approving everyone
+    (notebook 05). Reasons are the splits on the applicant's path that raised the default rate.
+    """
+    X = application_features(applications)
+    s = score(X, bundle, use_lgd_tree=bundle.get("use_lgd_tree", True))
+    reasons = reason_codes(bundle["pd_model"], X[bundle["features"]], bundle["node_rates"])
+    bands = risk_bands(s["pd"].to_numpy(), bundle)
+    results = []
+    for i, idx in enumerate(X.index):
+        row = s.loc[idx]
+        er = float(row["expected_return"])
+        approve = er >= min_expected_return
+        shown = round(er, 4)  # the same rounded value is reported and quoted in the note
+        note = (f"Expected return {shown:.1%} meets the {min_expected_return:.1%} cut-off" if approve else
+                f"Expected return {shown:.1%} is below the {min_expected_return:.1%} cut-off")
+        results.append({
+            "decision": "approve" if approve else "refer",
+            "decision_note": note,
+            "probability_of_default": round(float(row["pd"]), 4),
+            "loss_given_default": round(float(row["lgd_pred"]), 4),
+            "interest_if_repaid": round(float(row["interest_if_repaid"]), 2),
+            "expected_loss": round(float(row["expected_loss"]), 2),
+            "expected_profit": round(float(row["expected_profit"]), 2),
+            "expected_return": shown,
+            "risk_band": int(bands[i]),
+            "expected_return_percentile": round(
+                float(np.searchsorted(bundle["return_quantiles"], er, side="right"))
+                / len(bundle["return_quantiles"]) * 100, 1),
+            "reasons": [{"reason": r["reason"], "raises_default_rate_by_points": round(float(r["rise"]) * 100, 1)}
+                        for r in reasons[i]],
+        })
     return results

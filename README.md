@@ -1,10 +1,10 @@
 # LendingClub Credit-Risk Decisioning with Decision Trees
 
-An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. Every decline comes with up to four plain-English reasons.
+An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. The models are served through a **FastAPI service** and a **Streamlit demo page**, and every decision comes with up to four plain-English reasons.
 
 > Every modelling choice was made on 2014 loans and written to a file **before** the 2015 test loans were scored, once.
 
-**Contents:** [Highlights](#highlights) · [Problem](#the-problem) · [Data](#data) · [Pipeline](#pipeline) · [Methods](#methods) · [Results](#results) · [Scorecard](#scorecard-against-the-project-brief) · [Lessons](#lessons) · [Limitations](#limitations) · [Next steps](#next-steps) · [Repository](#repository-structure) · [How to run](#how-to-run)
+**Contents:** [Highlights](#highlights) · [See it working](#see-it-working) · [Problem](#the-problem) · [Data](#data) · [Pipeline](#pipeline) · [Methods](#methods) · [Results](#results) · [Scorecard](#scorecard-against-the-project-brief) · [Lessons](#lessons) · [Limitations](#limitations) · [Next steps](#next-steps) · [Repository](#repository-structure) · [How to run](#how-to-run)
 
 ---
 
@@ -16,6 +16,7 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 - **Judged in dollars, not accuracy.** No approval cut-off beat approving everyone: **$180.5M** realised profit in 2014 and **$229.9M** in 2015. On loans LendingClub had already approved and priced, every grade and every model-defined slice was profitable. A naive "approve if expected profit > 0" rule **lost $1.3M** through adverse selection.
 - **The investor's problem.** With money for only 25% of the 2014 loan dollars, picking by the trees earned a **10.3–10.4%** return against **8.8%** for random picking. In 2015 a shift in how risk was priced reversed most of this; **only the challenger beat random picking at every budget in both years**.
 - **Explainable decisions.** Every declined applicant receives 1–4 reasons taken from their own path down the tree (**14,148 of 14,148** in the 2015 demonstration).
+- **Ready to use.** A FastAPI service and a Streamlit demo score one application in about 60 ms on a laptop. Sending all **282,787** test loans through the API's input format reproduced the tested PD, LGD and expected profit **exactly**: no training-serving skew.
 
 ## Project status
 
@@ -25,7 +26,52 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 - [x] 03 · Features and tuned PD tree
 - [x] 04 · Calibration, LGD and expected profit
 - [x] 05 · Approval policies, fixed-budget comparison, 2015 test and reason codes
-- [ ] 06 · API and demo app
+- [x] 06 · Serving: skew check, FastAPI service and Streamlit demo
+
+---
+
+## See it working
+
+**The demo page** (`streamlit run app/demo.py`): fill in an application on the left; the decision, the numbers behind it and the reasons update as you type.
+
+![Streamlit demo](docs/demo.png)
+
+**The API's home page** (`uvicorn app.api:app --reload`, then http://127.0.0.1:8000): two worked examples scored live, with links to the interactive docs.
+
+![API home page](docs/home_page.png)
+
+**One request and its answer** (`POST /score`):
+
+```json
+{
+  "loan_amount": 12000, "interest_rate": 12.5, "purpose": "debt_consolidation",
+  "annual_income": 65000, "debt_to_income": 18.0, "fico_score": 700, "employment_years": 5,
+  "home_ownership": "MORTGAGE", "income_verification": "Source Verified", "credit_history_years": 15.0,
+  "inquiries_last_6_months": 0, "delinquencies_last_2_years": 0, "months_since_last_delinquency": null,
+  "public_records": 0, "bankruptcies": 0, "total_credit_accounts": 25, "revolving_balance": 14000,
+  "credit_card_utilisation": 55.0
+}
+```
+
+```json
+{
+  "decision": "approve",
+  "decision_note": "Expected return 13.1% meets the 0.0% cut-off",
+  "probability_of_default": 0.1077,
+  "loss_given_default": 0.4786,
+  "interest_if_repaid": 2451.97,
+  "expected_loss": 618.45,
+  "expected_profit": 1569.49,
+  "expected_return": 0.1308,
+  "risk_band": 4,
+  "expected_return_percentile": 72.7,
+  "reasons": [
+    {"reason": "annual income of $65,634 or less", "raises_default_rate_by_points": 2.2},
+    {"reason": "FICO score of 709 or lower", "raises_default_rate_by_points": 2.2}
+  ],
+  "model_version": "v1"
+}
+```
 
 ---
 
@@ -95,7 +141,7 @@ flowchart LR
     n02 --> n03["03 · PD tree<br/>160 trees tuned on 2014"]
     n03 --> n04["04 · Calibration, LGD,<br/>expected profit"]
     n04 --> n05["05 · Policies, budget test,<br/>frozen 2015 test, reasons"]
-    n05 --> n06["06 · API and demo<br/>(next)"]
+    n05 --> n06["06 · Serving<br/>FastAPI and Streamlit"]
 ```
 
 How one application is scored:
@@ -121,6 +167,7 @@ flowchart LR
 | `03_features_and_pd_tree` | One-hot + tree pipeline; tests `mort_acc` two ways; tunes 160 trees on 2014; impurity and permutation importance; the tree's first rules and picture; calibration check | PD tree v1: ROC-AUC 0.630, 177 leaves |
 | `04_calibration_lgd_and_profit` | Calibration contest; LGD regression tree vs the average; interest from the loan formula; expected vs realised profit; a first money rule | Isotonic PDs; LGD ≈ 52%; "expected profit > 0" loses $1.3M |
 | `05_policies_test_and_reasons` | Shared module; four approval policies; challenger tree with the interest rate; fixed-budget comparison; freeze; one-time 2015 test; reason codes | `policies_frozen.json`, `final_results.json` |
+| `06_serving_api_and_demo` | Training-serving skew check on all 2015 loans; serving bundle; three example applications; how often the decision rule would refer; how to run the API and demo | `serving_bundle_v1.joblib`, `app/example_application.json` |
 
 ---
 
@@ -235,7 +282,7 @@ Every policy, cut-off, model setting and budget rule was written to `models/poli
 
 ### 11. Shared code: `src/credit_risk.py`
 
-Notebook 05 and the upcoming API import one module, so a loan is always scored exactly as it was tested.
+Notebooks 05–06, the API and the demo import one module, so a loan is always scored exactly as it was tested.
 
 | Function | Purpose |
 | --- | --- |
@@ -246,6 +293,17 @@ Notebook 05 and the upcoming API import one module, so a loan is always scored e
 | `score` | PD, LGD, expected loss, expected profit and expected return for any table of applicants |
 | `node_default_rates`, `reason_codes`, `describe_condition` | Plain-English reasons from each applicant's tree path |
 | `POST_ISSUE`, `subgrade_rank` | The leakage list and LendingClub's benchmark order |
+| `APPLICATION_FIELDS`, `application_features` | The API's plain field names and their conversion into model columns |
+| `decide`, `risk_bands` | One call that turns applications into decisions, numbers, risk bands and reasons |
+
+### 12. Serving
+
+- **Plain field names.** The API takes `loan_amount`, `fico_score`, `credit_history_years`, `employment_years` and so on; `application_features` converts them exactly as notebooks 02–03 did (years to months, loan-to-income, the missing-employment flag, merged home-ownership categories). Inputs are validated by pydantic: an impossible value such as a FICO score of 900 is refused with code 422.
+- **Training-serving skew check.** All 282,787 loans from 2015 were rewritten in the API's format and scored through that route; PD and LGD matched notebook 05 for every loan, and the largest expected-profit difference was $0.000000.
+- **Serving bundle.** One 0.1 MB file holds the frozen models, the training default rate of every tree node (so reason codes never need the training data), the 2014 PD steps for risk bands, 2014 expected-return quantiles and the model details.
+- **Decision rule: approve or refer.** Approve when expected return reaches the cut-off (default 0%); otherwise **refer to an underwriter** with the reasons. The service never declines on its own, because no automatic decline rule beat approving everyone in the backtests.
+- **Risk bands 1–10** place an applicant among 2014 borrowers by PD. Isotonic calibration gives many applicants exactly the same PD, so each PD step takes the band of its middle percentile; every band holds between 6% and 13% of 2014 loans (band 1: PD 3.7–5.7%, band 10: 21.0–26.6%).
+- **Endpoints:** `GET /` (plain-English home page with two worked examples), `POST /score`, `GET /health`, and interactive docs at `/docs` with built-in instructions and example applicants.
 
 ---
 
@@ -405,6 +463,31 @@ The rises match the tree itself: FICO ≤ 709 moves the training default rate fr
 
 The model was right that this borrower was risky, but wrong about the cost: a late default leaves little unpaid, and nobody can see that timing on application day.
 
+### Serving
+
+**Same risk, different price, different decision.** Two applications scored by the API:
+
+| | Typical applicant | Stretched applicant |
+| --- | --- | --- |
+| Loan | $12,000 at 12.5% | $20,000 at 7.0% |
+| PD / LGD | 10.8% / 47.9% | 26.6% / 55.9% |
+| Expected profit | **+$1,569** (13.1%) | **−$1,339** (−6.7%) |
+| Risk band | 4 of 10 | 10 of 10 |
+| Decision | **Approve** | **Refer**, with four reasons |
+
+The stretched applicant has exactly the same PD and reasons as the $9,600 applicant above, who was approved at 13.33%. At a 26.6% PD the break-even rate is about 12.4%, so a 7% loan cannot cover the risk: the decision depends on risk **and** price together.
+
+**How often the service would refer, and what those loans really did:**
+
+| Year | Cut-off | Referred | Default rate: referred | Default rate: approved | Realised profit of referred loans |
+| --- | --- | --- | --- | --- | --- |
+| 2014 | 0% | 1.2% (1,909) | 11.9% | 13.8% | +$1.30M |
+| 2014 | 4% | 8.8% (14,256) | 12.6% | 13.8% | +$11.16M |
+| 2015 | 0% | 2.1% (5,904) | 12.7% | 14.9% | +$3.64M |
+| 2015 | 4% | 13.9% (39,198) | 12.1% | 15.3% | +$27.62M |
+
+Referred loans defaulted **less** than approved ones at every cut-off in both years and were profitable, so automatic declines would have thrown money away. A referral means "the model and the price disagree, take a second look", not "this borrower will default". At the default 0% cut-off about 2% of applicants are referred.
+
 ---
 
 ## Scorecard against the project brief
@@ -444,17 +527,18 @@ The headline profit target was not met, and the reason is the project's most use
 - **A home advantage on 2014.** Calibration and cut-offs were fitted on 2014, so 2014 results are slightly optimistic; 2015 is the honest test.
 - **Reason codes in demonstration mode.** No policy declined anyone, so reasons were shown for the 5% lowest expected return.
 - **Accountability check not done yet.** `addr_state` is kept out of the inputs, but results have not yet been compared across states.
+- **A local demonstration service.** The API has no authentication or rate limits and runs on one machine; it shows how the model would be served, not a production deployment.
 
 ---
 
 ## Next steps
 
-- **06 · API and demo:** a FastAPI endpoint that returns PD, LGD, expected profit, the decision and its reasons; a Streamlit demo page; clearer reason wording (for example, *"the loan is more than 27% of annual income"*).
+- **Publish the demo** on Streamlit Community Cloud so it can be tried from a link.
 - **A prepayment model:** a third tree predicting the share of scheduled interest a borrower will actually pay, to make expected profit realistic.
 - **Drift monitoring and recalibration** using early-delinquency signals instead of waiting three years for outcomes.
 - **Ensemble challengers** (random forest, gradient boosting) to measure how much profit interpretability costs.
 - **Fairness and accountability:** compare approval and error rates across states.
-- **Engineering:** pin package versions, track experiments with MLflow, and package with Docker.
+- **Engineering:** automated tests for the API (pytest with FastAPI's `TestClient`), pinned package versions, experiment tracking with MLflow, and a Docker image.
 
 ---
 
@@ -473,15 +557,23 @@ lendingclub-credit-risk/
 │   ├── 02_leakage_audit_and_eda.ipynb
 │   ├── 03_features_and_pd_tree.ipynb
 │   ├── 04_calibration_lgd_and_profit.ipynb
-│   └── 05_policies_test_and_reasons.ipynb
+│   ├── 05_policies_test_and_reasons.ipynb
+│   └── 06_serving_api_and_demo.ipynb
 ├── src/
-│   └── credit_risk.py                       # shared scoring, calibration, profit and reason-code code
+│   └── credit_risk.py                       # shared scoring, calibration, profit, serving and reason-code code
+├── app/
+│   ├── api.py                               # FastAPI service: GET /, POST /score, GET /health, /docs
+│   ├── schemas.py                           # what the API accepts and returns (pydantic)
+│   ├── demo.py                              # Streamlit demo page
+│   └── example_application.json             # notebook 06: a ready-made request
+├── docs/                                    # screenshots used in this README
 ├── models/                                  # not in git; recreated by the notebooks
 │   ├── pd_tree_v1.joblib, pd_tree_v1.json                # notebook 03
 │   ├── credit_models_v1.joblib, credit_models_v1.json    # notebook 04: PD tree + isotonic calibrator + LGD tree
 │   ├── credit_models_v2_challenger.joblib                # notebook 05
 │   ├── policies_frozen.json                              # notebook 05: every 2014 choice, written before the 2015 test
-│   └── final_results.json                                # notebook 05: all 2015 results
+│   ├── final_results.json                                # notebook 05: all 2015 results
+│   └── serving_bundle_v1.joblib                          # notebook 06: everything the API and demo load
 ├── requirements.txt
 └── README.md
 ```
@@ -502,19 +594,28 @@ jupyter lab
 If PowerShell blocks the activation script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
 1. Download `accepted_2007_to_2018Q4.csv.gz` from Kaggle into `data/raw/`.
-2. Run the notebooks **in order, 01 to 05**. Each one saves the files the next one reads.
+2. Run the notebooks **in order, 01 to 06**. Each one saves the files the next one reads.
 3. Expect a few minutes for the slowest steps: reading the raw file in notebook 01, tuning 160 trees in notebook 03, and tuning 48 challenger trees in notebook 05.
+4. Start the API and the demo from the project folder, each in its own terminal with the virtual environment active:
+
+```bash
+uvicorn app.api:app --reload      # http://127.0.0.1:8000 (home page) and http://127.0.0.1:8000/docs
+streamlit run app/demo.py         # http://localhost:8501
+```
+
+To call the API from PowerShell: `Invoke-RestMethod -Uri http://127.0.0.1:8000/score -Method Post -ContentType "application/json" -InFile app\example_application.json`
 
 ### Reproducibility
 
 - Every tree uses `random_state=0`, and the budget tie-breaks use seed 0. A clean "Restart Kernel and Run All" reproduced every number in this README.
 - Notebook 05 re-scores 2014 with the shared module and checks that the profit totals match notebook 04 to the dollar.
+- Notebook 06 checks that the API's input route reproduces the tested scores for all 282,787 test loans.
 - Saved `.joblib` models must be loaded with the same scikit-learn version that created them; pinning versions is on the next-steps list.
 
 ---
 
 ## Tech stack
 
-Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · JupyterLab · Git/GitHub
+Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · FastAPI · pydantic · uvicorn · Streamlit · JupyterLab · Git/GitHub
 
-**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · drift analysis · explainable decisions with reason codes · shared, reusable scoring code
+**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · drift analysis · explainable decisions with reason codes · shared, reusable scoring code · model serving with an API and a demo · training-serving skew testing

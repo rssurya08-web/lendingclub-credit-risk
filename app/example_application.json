@@ -1,0 +1,20 @@
+{
+  "loan_amount": 12000,
+  "interest_rate": 12.5,
+  "purpose": "debt_consolidation",
+  "annual_income": 65000,
+  "debt_to_income": 18.0,
+  "fico_score": 700,
+  "employment_years": 5,
+  "home_ownership": "MORTGAGE",
+  "income_verification": "Source Verified",
+  "credit_history_years": 15.0,
+  "inquiries_last_6_months": 0,
+  "delinquencies_last_2_years": 0,
+  "months_since_last_delinquency": null,
+  "public_records": 0,
+  "bankruptcies": 0,
+  "total_credit_accounts": 25,
+  "revolving_balance": 14000,
+  "credit_card_utilisation": 55.0
+}
