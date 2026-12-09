@@ -1,6 +1,10 @@
 # LendingClub Credit-Risk Decisioning with Decision Trees
 
+[![Open the live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app)
+
 An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. The models are served through a **FastAPI service** and a **Streamlit demo page**, and every decision comes with up to four plain-English reasons.
+
+**▶ Try it live:** [lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app). Fill in a loan application and see the decision, the numbers behind it and the reasons. The demo runs on free hosting, so if nobody has opened it for a while, click the wake-up button and wait about a minute.
 
 > Every modelling choice was made on 2014 loans and written to a file **before** the 2015 test loans were scored, once.
 
@@ -16,7 +20,7 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 - **Judged in dollars, not accuracy.** No approval cut-off beat approving everyone: **$180.5M** realised profit in 2014 and **$229.9M** in 2015. On loans LendingClub had already approved and priced, every grade and every model-defined slice was profitable. A naive "approve if expected profit > 0" rule **lost $1.3M** through adverse selection.
 - **The investor's problem.** With money for only 25% of the 2014 loan dollars, picking by the trees earned a **10.3–10.4%** return against **8.8%** for random picking. In 2015 a shift in how risk was priced reversed most of this; **only the challenger beat random picking at every budget in both years**.
 - **Explainable decisions.** Every declined applicant receives 1–4 reasons taken from their own path down the tree (**14,148 of 14,148** in the 2015 demonstration).
-- **Ready to use.** A FastAPI service and a Streamlit demo score one application in about 60 ms on a laptop. Sending all **282,787** test loans through the API's input format reproduced the tested PD, LGD and expected profit **exactly**: no training-serving skew.
+- **Ready to use.** A FastAPI service and a Streamlit demo score one application in about 60 ms on a laptop, and the demo is [live online](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app). Sending all **282,787** test loans through the API's input format reproduced the tested PD, LGD and expected profit **exactly**: no training-serving skew.
 
 ## Project status
 
@@ -32,7 +36,7 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 
 ## See it working
 
-**The demo page** (`streamlit run app/demo.py`): fill in an application on the left; the decision, the numbers behind it and the reasons update as you type.
+**The demo page** ([open it live](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app), or run `streamlit run app/demo.py` locally): fill in an application on the left; the decision, the numbers behind it and the reasons update as you type.
 
 ![Streamlit demo](docs/demo.png)
 
@@ -303,6 +307,7 @@ Notebooks 05–06, the API and the demo import one module, so a loan is always s
 - **Serving bundle.** One 0.1 MB file holds the frozen models, the training default rate of every tree node (so reason codes never need the training data), the 2014 PD steps for risk bands, 2014 expected-return quantiles and the model details.
 - **Decision rule: approve or refer.** Approve when expected return reaches the cut-off (default 0%); otherwise **refer to an underwriter** with the reasons. The service never declines on its own, because no automatic decline rule beat approving everyone in the backtests.
 - **Risk bands 1–10** place an applicant among 2014 borrowers by PD. Isotonic calibration gives many applicants exactly the same PD, so each PD step takes the band of its middle percentile; every band holds between 6% and 13% of 2014 loans (band 1: PD 3.7–5.7%, band 10: 21.0–26.6%).
+- **Hosted demo.** Streamlit Community Cloud runs `app/demo.py` straight from this repository on Python 3.14. It installs the exact versions pinned in `app/requirements.txt` (scikit-learn 1.9.1, NumPy 2.5.5, pandas 3.1.2, SciPy 1.18.1, joblib 1.6.0, Streamlit 1.68.0) so the saved models load exactly as they were trained, and it reads the serving bundle, the only model file committed to git. The bundle holds fitted models and summary numbers, not individual loan records.
 - **Endpoints:** `GET /` (plain-English home page with two worked examples), `POST /score`, `GET /health`, and interactive docs at `/docs` with built-in instructions and example applicants.
 
 ---
@@ -527,18 +532,17 @@ The headline profit target was not met, and the reason is the project's most use
 - **A home advantage on 2014.** Calibration and cut-offs were fitted on 2014, so 2014 results are slightly optimistic; 2015 is the honest test.
 - **Reason codes in demonstration mode.** No policy declined anyone, so reasons were shown for the 5% lowest expected return.
 - **Accountability check not done yet.** `addr_state` is kept out of the inputs, but results have not yet been compared across states.
-- **A local demonstration service.** The API has no authentication or rate limits and runs on one machine; it shows how the model would be served, not a production deployment.
+- **A demonstration service.** The Streamlit demo is on a free tier that sleeps after 12 hours without visitors. The API runs locally and has no authentication or rate limits. Both show how the model would be served, not a production deployment.
 
 ---
 
 ## Next steps
 
-- **Publish the demo** on Streamlit Community Cloud so it can be tried from a link.
 - **A prepayment model:** a third tree predicting the share of scheduled interest a borrower will actually pay, to make expected profit realistic.
 - **Drift monitoring and recalibration** using early-delinquency signals instead of waiting three years for outcomes.
 - **Ensemble challengers** (random forest, gradient boosting) to measure how much profit interpretability costs.
 - **Fairness and accountability:** compare approval and error rates across states.
-- **Engineering:** automated tests for the API (pytest with FastAPI's `TestClient`), pinned package versions, experiment tracking with MLflow, and a Docker image.
+- **Engineering:** automated tests for the API (pytest with FastAPI's `TestClient`), pinned versions for the whole project (the hosted demo's are already pinned), experiment tracking with MLflow, and a Docker image so the API can be hosted too.
 
 ---
 
@@ -564,16 +568,17 @@ lendingclub-credit-risk/
 ├── app/
 │   ├── api.py                               # FastAPI service: GET /, POST /score, GET /health, /docs
 │   ├── schemas.py                           # what the API accepts and returns (pydantic)
-│   ├── demo.py                              # Streamlit demo page
+│   ├── demo.py                              # Streamlit demo page (hosted on Streamlit Community Cloud)
+│   ├── requirements.txt                     # pinned versions the hosted demo installs
 │   └── example_application.json             # notebook 06: a ready-made request
 ├── docs/                                    # screenshots used in this README
-├── models/                                  # not in git; recreated by the notebooks
+├── models/                                  # not in git except the serving bundle; recreated by the notebooks
 │   ├── pd_tree_v1.joblib, pd_tree_v1.json                # notebook 03
 │   ├── credit_models_v1.joblib, credit_models_v1.json    # notebook 04: PD tree + isotonic calibrator + LGD tree
 │   ├── credit_models_v2_challenger.joblib                # notebook 05
 │   ├── policies_frozen.json                              # notebook 05: every 2014 choice, written before the 2015 test
 │   ├── final_results.json                                # notebook 05: all 2015 results
-│   └── serving_bundle_v1.joblib                          # notebook 06: everything the API and demo load
+│   └── serving_bundle_v1.joblib                          # notebook 06: everything the API and demo load (in git, 0.1 MB)
 ├── requirements.txt
 └── README.md
 ```
@@ -581,6 +586,8 @@ lendingclub-credit-risk/
 ---
 
 ## How to run
+
+To just try it, open the [live demo](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app); no setup needed. To reproduce everything:
 
 ```bash
 git clone https://github.com/rssurya08-web/lendingclub-credit-risk.git
@@ -610,12 +617,12 @@ To call the API from PowerShell: `Invoke-RestMethod -Uri http://127.0.0.1:8000/s
 - Every tree uses `random_state=0`, and the budget tie-breaks use seed 0. A clean "Restart Kernel and Run All" reproduced every number in this README.
 - Notebook 05 re-scores 2014 with the shared module and checks that the profit totals match notebook 04 to the dollar.
 - Notebook 06 checks that the API's input route reproduces the tested scores for all 282,787 test loans.
-- Saved `.joblib` models must be loaded with the same scikit-learn version that created them; pinning versions is on the next-steps list.
+- Saved `.joblib` models must be loaded with the same scikit-learn version that created them. The hosted demo pins its versions in `app/requirements.txt`; pinning the full project is on the next-steps list.
 
 ---
 
 ## Tech stack
 
-Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · FastAPI · pydantic · uvicorn · Streamlit · JupyterLab · Git/GitHub
+Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · FastAPI · pydantic · uvicorn · Streamlit · Streamlit Community Cloud · JupyterLab · Git/GitHub
 
-**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · drift analysis · explainable decisions with reason codes · shared, reusable scoring code · model serving with an API and a demo · training-serving skew testing
+**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · drift analysis · explainable decisions with reason codes · shared, reusable scoring code · model serving with an API and a hosted demo · training-serving skew testing
