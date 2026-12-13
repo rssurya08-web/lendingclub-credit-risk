@@ -1,12 +1,14 @@
 """Shared code for the LendingClub credit-risk project.
 
-Notebooks 05-06, the API and the demo import this file, so every step that scores a loan
+Notebooks 05-07, the API and the demo import this file, so every step that scores a loan
 is written once. Everything here uses only what is known on the application day,
 except realised_profit, which judges decisions afterwards.
 """
 import numpy as np
 import pandas as pd
+from scipy import sparse
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
@@ -36,17 +38,33 @@ def subgrade_rank(sub_grade):
 
 
 # ---------------------------------------------------------------- PD model
-def make_pd_model(features, min_frequency=1000, **tree_params):
-    """One-hot encode the categories, pass numbers through, then a classification tree."""
+def make_preprocessor(features, min_frequency=1000):
+    """One-hot encode the categories (learned from training loans only) and pass numbers through."""
     categorical = [c for c in features if c in CATEGORICAL]
     numeric = [c for c in features if c not in CATEGORICAL]
-    prep = ColumnTransformer(
+    return ColumnTransformer(
         [("categories", OneHotEncoder(min_frequency=min_frequency, handle_unknown="infrequent_if_exist",
                                       sparse_output=False), categorical),
          ("numbers", "passthrough", numeric)],
         verbose_feature_names_out=False,
     )
-    return Pipeline([("prep", prep), ("tree", DecisionTreeClassifier(random_state=0, **tree_params))])
+
+
+def make_pd_model(features, min_frequency=1000, **tree_params):
+    """One-hot encode the categories, pass numbers through, then a classification tree."""
+    return Pipeline([("prep", make_preprocessor(features, min_frequency)),
+                     ("tree", DecisionTreeClassifier(random_state=0, **tree_params))])
+
+
+def make_forest_model(features, min_frequency=1000, **forest_params):
+    """The same preparation as make_pd_model, then a random forest (notebook 07).
+
+    Missing numbers are left as they are: scikit-learn (>= 1.4) forests, like single trees,
+    learn at each split which side missing values should go.
+    """
+    params = {"n_estimators": 200, "random_state": 0, "n_jobs": -1, **forest_params}
+    return Pipeline([("prep", make_preprocessor(features, min_frequency)),
+                     ("forest", RandomForestClassifier(**params))])
 
 
 # ---------------------------------------------------------------- calibration
@@ -266,6 +284,117 @@ def reason_codes(pipeline, X, node_rates, max_reasons=4):
             text = describe_condition(columns[f], went_left, t.threshold[parent], np.isnan(Xt[i, f]))
             best[base] = {"feature": FRIENDLY.get(base, CATEGORY_LABEL.get(base, base)), "reason": text, "rise": rise}
         results.append(sorted(best.values(), key=lambda r: -r["rise"])[:max_reasons])
+    return results
+
+
+# ---------------------------------------------------------------- forest explanations (notebook 07)
+_COUNT = {
+    "inq_last_6mths": "{v} credit inquiries in the last 6 months",
+    "delinq_2yrs": "{v} delinquencies in the last 2 years",
+    "pub_rec": "{v} public records",
+    "pub_rec_bankruptcies": "{v} bankruptcies on record",
+    "total_acc": "{v} credit accounts in total",
+    "mort_acc": "{v} mortgage accounts",
+    "mths_since_last_delinq": "last delinquency {v} months ago",
+}
+_PERCENT_VALUE = {"dti": "debt-to-income ratio of {v}%", "revol_util": "credit card utilisation of {v}%",
+                  "int_rate": "interest rate of {v}%"}
+_MONEY_VALUE = {"annual_inc": "annual income of ${m}", "loan_amnt": "loan amount of ${m}",
+                "revol_bal": "revolving balance of ${m}"}
+
+
+def describe_value(feature, value):
+    """The applicant's own value of one feature, in plain English (a forest has no single cut-off to quote)."""
+    if feature == "purpose":
+        return f"loan purpose is {str(value).replace('_', ' ')}"
+    if feature == "home_ownership":
+        return {"RENT": "rents their home", "MORTGAGE": "has a mortgage",
+                "OWN": "owns their home outright"}.get(str(value), f"home ownership is {value}")
+    if feature == "verification_status":
+        return {"Verified": "income verified by LendingClub", "Source Verified": "income source verified",
+                "Not Verified": "income not verified"}.get(str(value), f"income verification is {value}")
+    if feature == "emp_length_missing":
+        return "employment length not given" if value == 1 else "employment length given"
+    if pd.isna(value):
+        return _MISSING.get(feature, f"{FRIENDLY.get(feature, feature)} not reported")
+    if feature == "fico":
+        return f"FICO score of {value:.0f}"
+    if feature == "loan_to_income":
+        return f"loan amount is {value * 100:.0f}% of annual income"
+    if feature == "credit_history_months":
+        return f"credit history of {value:.0f} months (about {value / 12:.0f} years)"
+    if feature == "emp_years":
+        if value < 1:
+            return "less than 1 year in the current job"
+        return "10 or more years in the current job" if value >= 10 else f"{value:.0f} years in the current job"
+    if feature in _MONEY_VALUE:
+        return _MONEY_VALUE[feature].format(m=f"{value:,.0f}")
+    if feature in _PERCENT_VALUE:
+        return _PERCENT_VALUE[feature].format(v=f"{value:.1f}")
+    if feature in _COUNT:
+        return _COUNT[feature].format(v=f"{value:.0f}")
+    return f"{FRIENDLY.get(feature, feature)} of {value:.2f}"
+
+
+def forest_node_rates(pipeline, X, y):
+    """node_default_rates for every tree of a forest: one array of real (unweighted) training default rates per tree."""
+    forest = pipeline.named_steps["forest"]
+    Xt = np.asarray(pipeline.named_steps["prep"].transform(X), dtype=np.float32)
+    y = np.asarray(y, dtype=float)
+    rates = []
+    for tree in forest.estimators_:
+        paths = tree.decision_path(Xt)
+        counts = np.asarray(paths.sum(axis=0)).ravel()
+        defaults = np.asarray(paths.T @ y).ravel()
+        rates.append(defaults / np.maximum(counts, 1))
+    return rates
+
+
+def forest_contributions(pipeline, X, node_rates):
+    """How much each feature moved each applicant's default rate, averaged over the forest's trees.
+
+    The same idea as reason_codes, applied to every tree: each split on the applicant's path changes the
+    real default rate of the training loans, and the change is credited to the feature the split used.
+    Rises and falls are both kept, so each number is the feature's net effect. Category columns are added
+    back to their feature (purpose_car -> purpose).
+
+    Returns (base_rate, contributions): base_rate is the training default rate, and contributions is a
+    DataFrame with one row per applicant and one column per feature, in default-rate points (0.01 = 1 point).
+    base_rate + a row's sum = the average real default rate of the leaves the applicant reaches.
+    """
+    prep, forest = pipeline.named_steps["prep"], pipeline.named_steps["forest"]
+    columns = prep.get_feature_names_out()
+    Xt = np.asarray(prep.transform(X), dtype=np.float32)
+    total = np.zeros((Xt.shape[0], len(columns)))
+    base = 0.0
+    for tree, rates in zip(forest.estimators_, node_rates):
+        t = tree.tree_
+        internal = np.flatnonzero(t.children_left >= 0)
+        parent = np.full(t.node_count, -1)
+        parent[t.children_left[internal]] = internal
+        parent[t.children_right[internal]] = internal
+        kids = np.flatnonzero(parent >= 0)
+        credit = sparse.csr_matrix((rates[kids] - rates[parent[kids]], (kids, t.feature[parent[kids]])),
+                                   shape=(t.node_count, len(columns)))
+        total += (tree.decision_path(Xt) @ credit).toarray()
+        base += rates[0]
+    n = len(forest.estimators_)
+    per_column = pd.DataFrame(total / n, index=X.index, columns=columns)
+    per_feature = per_column.T.groupby([_base_feature(c) for c in columns], sort=False).sum().T
+    return base / n, per_feature
+
+
+def forest_reasons(X, contributions, max_reasons=4):
+    """For each row: the features whose net effect raised the default rate most, biggest first, at most max_reasons.
+
+    Returns one list per row of dicts: feature, reason text (the applicant's own value) and rise in default rate.
+    """
+    results = []
+    for idx, row in contributions.iterrows():
+        top = row[row > 0].sort_values(ascending=False).head(max_reasons)
+        results.append([{"feature": FRIENDLY.get(f, CATEGORY_LABEL.get(f, f)),
+                         "reason": describe_value(f, X.at[idx, f]), "rise": float(rise)}
+                        for f, rise in top.items()])
     return results
 
 

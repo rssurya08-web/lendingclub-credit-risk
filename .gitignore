@@ -3,3 +3,4 @@ models/
 .ipynb_checkpoints/
 __pycache__/
 .venv/
+.virtual_documents/
