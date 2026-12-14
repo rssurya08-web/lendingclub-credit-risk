@@ -1,8 +1,8 @@
-# LendingClub Credit-Risk Decisioning with Decision Trees and Random Forests
+# LendingClub Credit-Risk Decisioning: Decision Trees, Random Forests, Gradient Boosting and Logistic Regression
 
 [![Open the live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app)
 
-An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. The models are served through a **FastAPI service** and a **Streamlit demo page**, and every decision comes with up to four plain-English reasons. A pre-registered challenge then pits **random forests** against the trees: under a rule fixed before training, the forests ranked risk and picked loans better on the unseen year.
+An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingClub personal loans**. Two decision trees estimate each applicant's **probability of default (PD)** and **loss given default (LGD)** from information available on the day they apply. The estimates are turned into **expected profit**, and approval and loan-picking strategies are judged by the **profit the loans actually made** on a year the models never saw. The models are served through a **FastAPI service** and a **Streamlit demo page**, and every decision comes with up to four plain-English reasons. A pre-registered challenge then pits **random forests** against the trees: under a rule fixed before training, the forests ranked risk and picked loans better on the unseen year. A second contest adds **logistic regression** (ridge and lasso), **gradient boosting** with risk-direction constraints and **KNN** to answer one question: which model should score applications in real time? Gradient boosting ranked risk and picked loans best of all the models, but it cannot explain its decisions without an extra method, so the next app update serves the random forest, the most accurate model that explains itself.
 
 **▶ Try it live:** [lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app). Fill in a loan application and see the decision, the numbers behind it and the reasons. The demo runs on free hosting, so if nobody has opened it for a while, click the wake-up button and wait about a minute.
 
@@ -20,6 +20,7 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 - **Judged in dollars, not accuracy.** No approval cut-off beat approving everyone: **$180.5M** realised profit in 2014 and **$229.9M** in 2015. On loans LendingClub had already approved and priced, every grade and every model-defined slice was profitable. A naive "approve if expected profit > 0" rule **lost $1.3M** through adverse selection.
 - **The investor's problem.** With money for only 25% of the 2014 loan dollars, picking by the trees earned a **10.3–10.4%** return against **8.8%** for random picking. In 2015 a shift in how risk was priced reversed most of this; among the trees, **only the challenger beat random picking at every budget in both years** (both random forests did too).
 - **Random forest vs decision tree.** Both random forests beat their trees on every 2015 measure, under a three-test rule fixed before any forest was trained. Forest v1 lifts ROC-AUC from **0.627 to 0.656** (95% bootstrap interval of the gain: +0.027 to +0.031) and earned **$5.6M more** than PD tree v1 at a 25% budget. The forest challenger (**0.680**) matches LendingClub's own sub-grade (0.679). The price: a 12–22 MB model, about 50 ms per application and less exact reasons.
+- **Which model for real-time scoring?** Under a second rule fixed before training, **gradient boosting** won among application-data models and beat PD tree v1 on every 2015 test: ROC-AUC **0.6269 → 0.6605** (95% interval of the gain: +0.0315 to +0.0351) and **$8.8M more** at a 25% budget, in a 0.3 MB file that can never raise an applicant's risk when their FICO score improves (the tree did for 13.3% of applicants). It cannot give decline reasons with the existing code, so the app is moving to **Forest v1**, at a known cost of about 0.004 ROC-AUC and $2.3–3.2M per budget. A **3 KB logistic regression** ranked only 0.0032 behind the 12 MB forest.
 - **Explainable decisions.** Every declined applicant receives 1–4 reasons taken from their own path down the tree (**14,148 of 14,148** in the 2015 demonstration).
 - **Ready to use.** A FastAPI service and a Streamlit demo score one application in about 60 ms on a laptop, and the demo is [live online](https://lendingclub-credit-risk-f8yhg4ertqeeuaxkzzuqh3.streamlit.app). Sending all **282,787** test loans through the API's input format reproduced the tested PD, LGD and expected profit **exactly**: no training-serving skew.
 
@@ -33,7 +34,8 @@ An end-to-end, leak-free and explainable credit-risk study on **611,816 LendingC
 - [x] 05 · Approval policies, fixed-budget comparison, 2015 test and reason codes
 - [x] 06 · Serving: skew check, FastAPI service and Streamlit demo
 - [x] 07 · Random forest vs decision tree: pre-registered comparison and one-time 2015 test
-- [ ] 08 · More model families: logistic regression, gradient boosting and KNN
+- [x] 08 · More model families: logistic regression, gradient boosting and KNN; which model for real-time scoring
+- [ ] Serve Forest v1 in the API and demo (next app update)
 
 ---
 
@@ -150,6 +152,7 @@ flowchart LR
     n04 --> n05["05 · Policies, budget test,<br/>frozen 2015 test, reasons"]
     n05 --> n06["06 · Serving<br/>FastAPI and Streamlit"]
     n05 --> n07["07 · Random forest<br/>vs decision tree"]
+    n07 --> n08["08 · More model families<br/>logistic, boosting, KNN"]
 ```
 
 How one application is scored:
@@ -177,6 +180,7 @@ flowchart LR
 | `05_policies_test_and_reasons` | Shared module; four approval policies; challenger tree with the interest rate; fixed-budget comparison; freeze; one-time 2015 test; reason codes | `policies_frozen.json`, `final_results.json` |
 | `06_serving_api_and_demo` | Training-serving skew check on all 2015 loans; serving bundle; three example applications; how often the decision rule would refer; how to run the API and demo | `serving_bundle_v1.joblib`, `app/example_application.json` |
 | `07_random_forest_vs_tree` | A random forest for each tree, built the same way; tuned on 2014 (24 settings, number of trees, calibration); a three-test rule fixed before training; one-time 2015 test with a paired bootstrap; size, speed and forest reason codes | `forest_frozen.json`, `forest_results.json`; both forests win |
+| `08_more_model_families` | A champion rule fixed before training; preparation for linear models; logistic regression (ridge and lasso, 6 values of `C`), gradient boosting obeying 5 risk directions (16 settings) and KNN (k 25/100/400); calibration contest; linear, ridge and lasso regression for LGD; one champion per pair; freeze; one-time 2015 test with a paired bootstrap; size, speed, wrong-way moves and logistic reason codes | `more_models_frozen.json`, `more_models_results.json`; gradient boosting wins |
 
 ---
 
@@ -291,7 +295,7 @@ Every policy, cut-off, model setting and budget rule was written to `models/poli
 
 ### 11. Shared code: `src/credit_risk.py`
 
-Notebooks 05–07, the API and the demo import one module, so a loan is always scored exactly as it was tested.
+Notebooks 05–08, the API and the demo import one module, so a loan is always scored exactly as it was tested.
 
 | Function | Purpose |
 | --- | --- |
@@ -306,6 +310,10 @@ Notebooks 05–07, the API and the demo import one module, so a loan is always s
 | `decide`, `risk_bands` | One call that turns applications into decisions, numbers, risk bands and reasons |
 | `make_preprocessor`, `make_forest_model` | The trees' preparation, reused unchanged for the random forests |
 | `forest_node_rates`, `forest_contributions`, `forest_reasons`, `describe_value` | Reasons from a forest: each feature's net effect over all its trees, quoted with the applicant's own value |
+| `make_linear_preprocessor`, `make_logistic_model` | Preparation for linear models and KNN (median fill with "was missing" flags, log of money columns, scaling) and ridge- or lasso-style logistic regression |
+| `make_boosting_model`, `RISK_DIRECTION` | Gradient boosting forced to follow five risk directions |
+| `ChunkedKNeighborsClassifier`, `make_knn_model` | KNN that scores in batches of 20,000, so memory stays small |
+| `linear_reference`, `linear_contributions`, `linear_reasons` | Reasons from logistic regression: weight × distance from the average applicant, shown as an odds multiplier |
 
 ### 12. Serving
 
@@ -343,6 +351,32 @@ Each tree faces a random forest built the same way: same features, years, LGD, c
   1. Each split on the applicant's path changes the real training default rate, and that change is credited to the split's feature.
   2. The credits are averaged over all the trees.
   3. The largest positive net effects become the reasons, quoted with the applicant's own value.
+
+### 14. More model families (notebook 08)
+
+The question: **which model should score applications in real time?** The same two pairs and the same fair contest as notebook 07 (features, years, LGD, calibration contest, policies and budgets); only the PD model changes.
+
+| Family | Role | Why |
+| --- | --- | --- |
+| Logistic regression, ridge style (L2) | PD candidate | Built for yes/no outcomes; the long-standing credit-scoring standard |
+| Logistic regression, lasso style (L1) | PD candidate | Can switch weak columns off completely |
+| Gradient boosting (`HistGradientBoostingClassifier`) | PD candidate | Small trees built one after another, each correcting the previous ones; forced to follow five risk directions |
+| KNN | Learning baseline, never eligible | Stores every training borrower; "similar borrowers defaulted" is not a reason a lender can give |
+| Linear, ridge and lasso regression | LGD, for learning | LGD is a number; for PD they could predict below 0% or above 100% |
+
+- **Preparation for linear models and KNN** (learned from training loans only): categories one-hot as for the trees; income, loan amount and revolving balance logged; every number's gaps filled with the training median plus a 0/1 "was missing" flag; everything scaled to mean 0 and standard deviation 1. 19 features become 38 columns. A blank `mths_since_last_delinq` usually means "never late", so its flag keeps that signal.
+- **Logistic regression:** `C` {0.0001, 0.001, 0.01, 0.1, 1, 10} × ridge (`lbfgs`) or lasso (`liblinear`), no class weights. 0.0001 was added before any boosting result was seen, when ridge challenger's best `C` sat at the edge of the grid; 0.001 stayed best.
+- **Gradient boosting:** `learning_rate` {0.05, 0.1} × `max_iter` {200, 400} × `max_leaf_nodes` {15, 31} × `min_samples_leaf` {200, 1000}. Early stopping is off, because it would hold out a random slice of the training years.
+- **Risk directions** (`monotonic_cst`), fixed before tuning: a higher FICO score or income never raises risk; a higher debt-to-income ratio, more recent inquiries or a bigger loan for the income never lowers it.
+- **KNN:** a random 50,000 training loans, application data only, k {25, 100, 400}.
+- **LGD regression:** trained on the 20,622 defaulted training loans, judged by MAE on the 22,315 defaulted 2014 loans, predictions clipped to 0–1. Ridge `alpha` {1, 10, 100, 1000}; lasso `alpha` {0.0005, 0.001, 0.005, 0.01}. The PD contest keeps notebook 05's LGD.
+- **The champion rule,** fixed in code before any new model was trained. For each pair:
+  1. **Eligible:** the tree, the forest, the better logistic regression and gradient boosting. KNN never.
+  2. **Rank** by 2014 ROC-AUC.
+  3. **Prefer simple when close:** if the best logistic regression is within **0.005** of the top model, it is the champion.
+  4. **One test on 2015:** the champion replaces the tree only if it passes notebook 07's three tests (ranking with the 95% paired-bootstrap interval above zero; higher return in at least 2 of 3 budgets; no worse than approving everyone).
+- **Freeze:** every setting, calibration, cut-off and both champions were written to `models/more_models_frozen.json` before 2015 was scored.
+- **Also measured:** file size and time to score one application; **wrong-way moves** (for 5,000 applicants from 2014, nudge one feature in the safer direction: FICO +20, income +25%, debt-to-income −5 points, one fewer inquiry, loan-to-income −0.05, and count how often the risk score goes **up**); and logistic reason codes, worth weight × (applicant's value − average applicant's value), counted only if they push the odds of default up by ×1.01 or more.
 
 ---
 
@@ -566,6 +600,8 @@ Random picking returned 6.35% at every budget. Every approval policy approved ev
 | Application data only | +0.029 (+0.027 to +0.031) | +0.62 pts (+0.47 to +0.77) | +0.38 (+0.31 to +0.45) | +0.18 (+0.15 to +0.22) |
 | Plus interest rate | +0.014 (+0.013 to +0.015) | +0.68 pts (+0.50 to +0.83) | +0.31 (+0.23 to +0.40) | +0.11 (+0.07 to +0.17) |
 
+**What the interval means.** The gap on 2015 could have been luck in which loans happened to be in the test set. To check, both frozen models were kept fixed, the 2015 loans were redrawn with replacement at the same size 200 times, and the gap was recorded each time. For Forest v1 the middle 95% of those 200 gaps ran from +0.027 to +0.031, all above zero, so its lead does not come from which loans were sampled. "Paired" means both models are scored on the same redrawn loans, so luck that affects both (loans that are hard for every model) cancels out. The interval does not cover change over time or the forest's own random seed.
+
 **Verdict: both forests passed all three tests, so the random forest is better for this problem.** All eight intervals lie above zero.
 
 - **The lead held on the unseen year.** Forest v1 beat the tree by 0.027 ROC-AUC on 2014 and by 0.029 on 2015, and it barely moved between years (0.657 → 0.656).
@@ -594,6 +630,92 @@ Random picking returned 6.35% at every budget. Every approval policy approved ev
 
 > The trees' 2015 results were already known from notebook 05 when the forests were built. No forest choice used 2015, but 2015 has now been looked at twice. The live API and demo still serve PD tree v1.
 
+### Which model for real-time scoring?
+
+Method and rule: [section 14](#14-more-model-families-notebook-08).
+
+**Chosen on 2014 and frozen:**
+
+| Model | Setting chosen on 2014 | Calibration | 2014 ROC-AUC |
+| --- | --- | --- | --- |
+| Logistic ridge v1 | `C` = 0.01 | Platt | 0.6514 |
+| Logistic lasso v1 | `C` = 0.1 (4 of 38 columns switched off) | isotonic | 0.6513 |
+| **Boosting v1** | learning rate 0.05, 200 trees, up to 31 leaves, at least 1,000 loans per leaf | isotonic | **0.6594** |
+| KNN v1 | k = 400 on 50,000 stored loans | Platt | 0.6415 |
+| Logistic ridge challenger | `C` = 0.001 | isotonic | 0.6717 |
+| **Logistic lasso challenger** | `C` = 0.01 (16 of 39 columns switched off) | isotonic | **0.6718** |
+| Boosting challenger | learning rate 0.05, 400 trees, up to 15 leaves, at least 1,000 loans per leaf | Platt | 0.6758 |
+
+Every approval cut-off was again "approve everyone".
+
+**The champions (2014 ROC-AUC):**
+
+| Pair | Tree | Forest | Best logistic | Boosting | Logistic's gap to the top | Champion |
+| --- | --- | --- | --- | --- | --- | --- |
+| Application data only | 0.6301 | 0.6566 | 0.6514 (ridge) | **0.6594** | 0.0080 | **Boosting v1** (highest ROC-AUC) |
+| Plus interest rate | 0.6593 | 0.6750 | **0.6718** (lasso) | 0.6758 | 0.0040 | **Logistic lasso challenger** (within 0.005 of the top) |
+
+**2015, application data only (the live candidates):**
+
+| | PD tree v1 | Forest v1 | Logistic ridge v1 | Logistic lasso v1 | **Boosting v1** | KNN v1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| ROC-AUC | 0.6269 | 0.6561 | 0.6529 | 0.6528 | **0.6605** | 0.6403 |
+| Average precision | 0.2123 | 0.2355 | 0.2332 | 0.2329 | **0.2396** | 0.2216 |
+| Brier score (lower is better) | 0.1236 | 0.1221 | 0.1224 | 0.1223 | **0.1218** | 0.1230 |
+| Return, 25% of dollars | 5.79% | 6.41% | 6.11% | 6.15% | **6.76%** | 6.03% |
+| Return, 50% of dollars | 6.29% | 6.66% | 6.52% | 6.49% | **6.82%** | 6.43% |
+| Return, 75% of dollars | 6.41% | 6.60% | 6.54% | 6.53% | **6.68%** | 6.48% |
+| Model file | 0.017 MB | 12.5 MB | 0.003 MB | 0.003 MB | 0.29 MB | 3.3 MB |
+| Scoring one application | 35 ms | 41 ms | 30 ms | 22 ms | 58 ms | 58 ms |
+| Wrong-way moves, FICO +20 | 13.3% | 4.1% | **0%** | **0%** | **0%** | 10.1% |
+| **Decline reasons with existing code** | Yes | **Yes** | Yes | Yes | **No** | No |
+
+Random picking returned 6.35% at every budget, and every approval policy approved everyone ($229.9M). Times are one application through the shared `score` function on a laptop and vary by 20–30 ms between runs (notebook 07 measured 23 ms for the tree).
+
+**2015, plus interest rate (the investor's view, for information):**
+
+| | Challenger tree | Forest challenger | Logistic ridge | **Logistic lasso** | Boosting | LendingClub sub-grade |
+| --- | --- | --- | --- | --- | --- | --- |
+| ROC-AUC | 0.6656 | 0.6797 | 0.6790 | 0.6792 | **0.6808** | 0.6786 |
+| Average precision | 0.2418 | 0.2580 | 0.2564 | 0.2563 | **0.2584** | 0.2506 |
+| Brier score | 0.1216 | 0.1207 | 0.1209 | 0.1209 | **0.1206** | – |
+| Return, 25% / 50% / 75% | 6.64 / 6.64 / 6.60% | 7.31 / 6.95 / 6.71% | 6.80 / 6.77 / 6.62% | 6.84 / 6.77 / 6.63% | **7.36 / 7.14 / 6.87%** | – |
+| Model file | 0.007 MB | 22.3 MB | 0.003 MB | 0.003 MB | 0.28 MB | – |
+| Wrong-way moves, FICO +20 | 0.1% | 16.7% | 0% | 0% | 0% | – |
+
+**Champion minus tree on 2015, with 95% paired-bootstrap intervals:**
+
+| Pair | ROC-AUC | Return, 25% | Return, 50% | Return, 75% |
+| --- | --- | --- | --- | --- |
+| Boosting v1 − PD tree v1 | +0.0336 (+0.0315 to +0.0351) | +0.97 pts (+0.80 to +1.14) | +0.53 (+0.44 to +0.62) | +0.27 (+0.22 to +0.32) |
+| Logistic lasso − challenger tree | +0.0136 (+0.0125 to +0.0150) | +0.21 pts (+0.003 to +0.40) | +0.13 (+0.04 to +0.22) | +0.03 (−0.02 to +0.09) |
+
+**Verdict: both champions passed all three tests.** Gradient boosting is the most accurate application-data model, and the investor pair's champion is lasso-style logistic regression. Seven of the eight intervals lie above zero; the investor champion's gain at the 75% budget could be luck.
+
+- **The 2014 order held exactly on 2015:** boosting, forest, logistic regression, KNN, tree. No application-data model moved by more than 0.0032 ROC-AUC between the years.
+- **Boosting v1 against PD tree v1** earned about **$8.8M** more at the 25% budget (about $0.9 billion of loans), **$9.6M** more at 50% and **$7.3M** more at 75%. Boosting and Forest v1 were the only application-data models above random picking at 25%; the tree, both logistic models and KNN fell below it.
+- **A 3 KB model came close to a 12 MB one.** Logistic ridge v1 scored 0.6529 against Forest v1's 0.6561, and its 38 weights read like a scorecard: one standard deviation more FICO multiplies the odds of default by 0.66, and a small-business loan carries about 2.6 times the odds of a credit-card refinancing loan, everything else equal. Lasso showed that about 16 of the 38 columns add almost nothing.
+- **Wrong-way moves.** Boosting (forced by its risk directions) and logistic regression (one weight sign for everyone) never raised anyone's risk after a safer change. PD tree v1 raised the risk of **13.3%** of applicants whose FICO score rose by 20 points, Forest v1 4.1% and KNN 10.1%. The income and loan-to-income nudges change one column and leave the other, which creates combinations the flexible models never saw; FICO and inquiries are the clean tests.
+- **LendingClub pulled ahead in 2015.** Its sub-grade was level with Boosting v1 on 2014 (0.6596 against 0.6594) but well ahead on 2015 (0.6786 against 0.6605), and "safest grades first" beat Boosting v1 at the 50% and 75% budgets (7.02% and 6.95% against 6.82% and 6.68%). With the interest rate as an input, every model except the tree matched or beat the grade.
+- **The investor champion won on simplicity, not money.** Logistic lasso beat its tree, but boosting with the interest rate earned more at every budget, and "safest grades first" earned more at 50% and 75%.
+- **Probabilities drifted for every model.** Application-data models predicted an average of 13.4–13.6% against 14.9% actual on 2015; with the interest rate, 12.3–12.8%. Boosting v1 had the best Brier score (0.1218).
+- **KNN:** a larger k was better (2014 ROC-AUC 0.5942 at k = 25, 0.6415 at k = 400): with about 12% of training loans defaulting, 25 neighbours hold only about 3 defaults. It scored all 162,570 loans of 2014 in about 30 seconds, so its weakness for live use is that it carries the stored borrowers and has no specific reasons, not speed.
+- **LGD:** linear, ridge and lasso regression all reached an MAE of 0.1857 on 2014 defaults, against 0.1871 for the LGD tree and 0.1875 for the average: 0.19 points better, about $19 on a $10,000 defaulted loan. The penalties made no difference.
+- **Logistic reasons:** logistic ridge v1 and PD tree v1 gave 1–4 reasons to all 14,140 demonstration declines and named the same main reason for 22.8% of them. Logistic reasons quote the applicant's own value with an odds multiplier ("FICO score of 667, odds of default ×1.57") and take about 2 ms. Some are statistically real but indefensible as stated, such as "no delinquency on record (×1.08)", so reasons need screening before they are shown to applicants.
+
+**Which model goes live.** Gradient boosting was the most accurate model, but it cannot give decline reasons without an extra method (such as SHAP values). Explanations are required, so the next app update serves **Forest v1**, the most accurate model that explains itself. This costs about 0.004 ROC-AUC and $2.3–3.2M per budget on 2015 compared with boosting, while still beating PD tree v1 by 0.029 ROC-AUC and $5.0–6.8M per budget. Switching to boosting is the next step once it can explain its decisions.
+
+| 2015 | Boosting v1 | **Forest v1 (next app update)** | PD tree v1 (live now) |
+| --- | --- | --- | --- |
+| ROC-AUC | 0.6605 | 0.6561 | 0.6269 |
+| Extra profit vs random: 25% / 50% / 75% budget | +$3.7M / +$8.5M / +$9.1M | +$0.6M / +$5.7M / +$6.8M | −$5.0M / −$1.2M / +$1.8M |
+| Wrong-way moves, FICO +20 | 0% | 4.1% | 13.3% |
+| Decline reasons with existing code | No | Yes | Yes |
+
+The forest keeps about 87% of boosting's ranking gain over the tree (0.029 of 0.034). This is not a choice made by looking at 2015: the forest's win came from notebook 07's frozen test, and boosting is held back by a requirement (explanations), not by a score.
+
+> 2015 has now been looked at three times (notebooks 05, 07 and 08). Every notebook 08 choice was made on 2014 and frozen first, but each new contest was designed knowing the earlier 2015 results. The live API and demo serve PD tree v1 until the next app update.
+
 ---
 
 ## Scorecard against the project brief
@@ -601,14 +723,14 @@ Random picking returned 6.35% at every budget. Every approval policy approved ev
 | Success measure | Target | Result | Verdict |
 | --- | --- | --- | --- |
 | Realised profit (main) | A tree policy earns more than approve-everyone and the grade policy on 2015 | All four policies approved everyone: $229.9M each | ❌ Not met (tie) |
-| Risk ranking | ROC-AUC and average precision on 2015, reported next to the sub-grade (0.679) | v1 0.627 / 0.212; challenger 0.666 / 0.242; forest challenger 0.680 / 0.258 (notebook 07) | ⚠️ Trees below the benchmark; ✅ the forest challenger matches it |
+| Risk ranking | ROC-AUC and average precision on 2015, reported next to the sub-grade (0.679) | v1 0.627 / 0.212; challenger 0.666 / 0.242; forest challenger 0.680 / 0.258 (notebook 07); boosting v1 0.6605 / 0.2396, the best on application data alone (notebook 08) | ⚠️ Application-data models below the benchmark; ✅ the forest and boosting challengers match it |
 | Calibration | Predicted PD lines up with the actual rate in each segment | 2014: within about 2 pts per decile. 2015: about 1.4 pts low in every decile | ⚠️ Partly met |
 | Loss prediction | LGD MAE on 2015 below the average | 0.1923 vs 0.1926 | ✅ Met, by a negligible margin |
-| Stability | No large drop from 2014 to 2015 | Ranking stable (0.630 → 0.627; Forest v1 0.657 → 0.656); the trees' budget advantage not stable, but both forests stayed above random picking at every budget | ⚠️ Partly met |
+| Stability | No large drop from 2014 to 2015 | Ranking stable (0.630 → 0.627; Forest v1 0.657 → 0.656; Boosting v1 0.6594 → 0.6605); the trees' budget advantage not stable, but both forests and Boosting v1 stayed above random picking at every budget | ⚠️ Partly met |
 | Explainability | Every decline has 1–4 reasons | 14,148 of 14,148 | ✅ Met |
 | No leakage | Zero post-issue inputs, checked automatically | Check passes for both models | ✅ Met |
 
-The headline profit target was not met, and the reason is the project's most useful finding: **on loans that LendingClub had already approved and priced, no rule built from these features could find borrowers worth rejecting, and an advantage at picking loans in one year did not survive a change in pricing the next.** Notebook 07 softens the second half. Both random forests stayed above random picking at every budget in both years, although in 2015 "safest grades first" still beat every model at the 50% and 75% budgets.
+The headline profit target was not met, and the reason is the project's most useful finding: **on loans that LendingClub had already approved and priced, no rule built from these features could find borrowers worth rejecting, and an advantage at picking loans in one year did not survive a change in pricing the next.** Notebook 07 softens the second half. Both random forests stayed above random picking at every budget in both years, although in 2015 "safest grades first" still beat every model at the 50% and 75% budgets. Notebook 08 found a more accurate model, gradient boosting, but the same pattern held: on application data alone it fell behind LendingClub's own grade in 2015.
 
 ---
 
@@ -623,6 +745,10 @@ The headline profit target was not met, and the reason is the project's most use
 7. **Outcome lag makes calibration hard.** A 36-month loan's outcome is known only three years later, so production models need early-warning signals (such as recent delinquencies) to stay calibrated.
 8. **Averaging many trees beat one carefully tuned tree, and the gain held on the unseen year.** Letting each split see only a few random columns made the forests use affordability and credit-history signals that the single trees ignored.
 9. **Explanations belong to the model, not the applicant.** The tree and the forest named the same main reason for only 27% of the same declined applicants, so switching models changes what customers are told.
+10. **Requirements first, then accuracy.** The most accurate model, gradient boosting, cannot go live until it can explain its decisions; the forest is the most accurate model that can. Knowing the price (about 0.004 ROC-AUC and $2.3–3.2M per budget on 2015) turns that into a decision rather than a compromise.
+11. **Constraints that match common sense cost nothing here.** Gradient boosting forced to follow five risk directions was still the most accurate model, while the unconstrained tree raised the risk of 13.3% of applicants whose FICO score improved.
+12. **A simple model gets most of the way.** A 3 KB logistic regression ranked only 0.0032 behind a 12 MB forest on 2015, never moved a score the wrong way, and its weights read like a credit scorecard.
+13. **Beating a benchmark once says little about the next year.** On application data alone, the best model matched LendingClub's sub-grade on 2014 and fell 0.018 behind it on 2015.
 
 ---
 
@@ -631,10 +757,11 @@ The headline profit target was not met, and the reason is the project's most use
 - **Accepted loans only.** Rejected applicants are not in the data (no reject inference), so the approve/decline conclusions apply to LendingClub's already-approved population.
 - **Narrow scope.** Only 36-month loans issued 2010–2015 are covered; 60-month loans and later years are not.
 - **Simplified expected profit.** It ignores early repayment, servicing fees, funding costs and the time value of money. Realised profit is not discounted.
-- **Random forests tested; other model families next.** Notebook 07 compared random forests with the trees; logistic regression, gradient boosting and KNN come next (notebook 08). The live API and demo still serve PD tree v1.
-- **A home advantage on 2014.** Calibration and cut-offs were fitted on 2014, so 2014 results are slightly optimistic; 2015 is the honest test.
-- **2015 used twice.** The trees were tested on 2015 in notebook 05 and the forests in notebook 07. Every forest choice was made on 2014 and frozen before 2015 was scored, but the idea of trying forests came after the trees' 2015 results were known.
-- **Reason codes in demonstration mode.** No policy declined anyone, so reasons were shown for the 5% lowest expected return, for both the trees and the forests.
+- **The best model is not yet served.** The live API and demo still serve PD tree v1. The next update serves Forest v1; gradient boosting, the most accurate model, has no reason codes yet and needs an extra method (such as SHAP values) first.
+- **A home advantage on 2014.** Calibration, cut-offs and every model setting were chosen on 2014, so 2014 results are slightly optimistic; 2015 is the honest test.
+- **2015 used three times.** The trees were tested on 2015 in notebook 05, the forests in notebook 07 and the other model families in notebook 08. Every choice was made on 2014 and frozen before 2015 was scored, but each new contest was designed after the earlier 2015 results were known.
+- **Reason codes in demonstration mode.** No policy declined anyone, so reasons were shown for the 5% lowest expected return, for the trees, the forests and logistic regression.
+- **A simple wrong-way check.** It changes one feature at a time, so the income and loan-to-income nudges create applicants whose numbers do not quite add up. It counts how often a risk score rises, not by how much.
 - **Accountability check not done yet.** `addr_state` is kept out of the inputs, but results have not yet been compared across states.
 - **A demonstration service.** The Streamlit demo is on a free tier that sleeps after 12 hours without visitors. The API runs locally and has no authentication or rate limits. Both show how the model would be served, not a production deployment.
 
@@ -644,8 +771,9 @@ The headline profit target was not met, and the reason is the project's most use
 
 - **A prepayment model:** a third tree predicting the share of scheduled interest a borrower will actually pay, to make expected profit realistic.
 - **Drift monitoring and recalibration** using early-delinquency signals instead of waiting three years for outcomes.
-- **More model families (notebook 08):** logistic regression (ridge and lasso styles), gradient boosting with risk-direction constraints, and a KNN baseline. One champion per pair is chosen on 2014 and tested once against the tree. Linear, ridge and lasso regression are tried as LGD challengers.
-- **Serving the winner:** a minimum-effect threshold for forest reasons, then a decision on whether the accuracy gain justifies replacing PD tree v1 in the API.
+- **Serve Forest v1** in the API and demo with its existing reason codes, which passed its 2015 test against the tree in notebook 07.
+- **Then serve gradient boosting** once it can explain its decisions (SHAP values, or "what-if" reasons that swap one of the applicant's values for the average applicant's and measure how much the risk drops).
+- **Risk-based pricing:** show each applicant's break-even interest rate, the lowest rate at which expected profit is zero, using the model's own PD and LGD instead of LendingClub's rate.
 - **Fairness and accountability:** compare approval and error rates across states.
 - **Engineering:** automated tests for the API (pytest with FastAPI's `TestClient`), pinned versions for the whole project (the hosted demo's are already pinned), experiment tracking with MLflow, and a Docker image so the API can be hosted too.
 
@@ -668,9 +796,10 @@ lendingclub-credit-risk/
 │   ├── 04_calibration_lgd_and_profit.ipynb
 │   ├── 05_policies_test_and_reasons.ipynb
 │   ├── 06_serving_api_and_demo.ipynb
-│   └── 07_random_forest_vs_tree.ipynb
+│   ├── 07_random_forest_vs_tree.ipynb
+│   └── 08_more_model_families.ipynb
 ├── src/
-│   └── credit_risk.py                       # shared scoring, calibration, profit, serving, reason-code and forest code
+│   └── credit_risk.py                       # shared scoring, calibration, profit, serving, reason-code, forest, linear, boosting and KNN code
 ├── app/
 │   ├── api.py                               # FastAPI service: GET /, POST /score, GET /health, /docs
 │   ├── schemas.py                           # what the API accepts and returns (pydantic)
@@ -687,7 +816,10 @@ lendingclub-credit-risk/
 │   ├── serving_bundle_v1.joblib                          # notebook 06: everything the API and demo load (in git, 0.1 MB)
 │   ├── forest_frozen.json                                # notebook 07: forest choices and the decision rule, written before the 2015 test
 │   ├── forest_results.json                               # notebook 07: 2015 results, bootstrap intervals and verdict
-│   └── credit_models_v3_forests.joblib                   # notebook 07: both forests with their calibrators (about 35 MB)
+│   ├── credit_models_v3_forests.joblib                   # notebook 07: both forests with their calibrators (about 35 MB)
+│   ├── more_models_frozen.json                           # notebook 08: every choice and both champions, written before the 2015 test
+│   ├── more_models_results.json                          # notebook 08: 2015 results, bootstrap intervals, costs and verdict
+│   └── credit_models_v4_more_families.joblib             # notebook 08: logistic, boosting and KNN models with their calibrators
 ├── requirements.txt
 └── README.md
 ```
@@ -710,8 +842,8 @@ jupyter lab
 If PowerShell blocks the activation script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
 1. Download `accepted_2007_to_2018Q4.csv.gz` from Kaggle into `data/raw/`.
-2. Run the notebooks **in order, 01 to 07**. Each one saves the files the next one reads.
-3. Expect a few minutes for the slowest steps: reading the raw file in notebook 01, tuning 160 trees in notebook 03, and tuning 48 challenger trees in notebook 05. Notebook 07's forest search takes about 15–30 minutes.
+2. Run the notebooks **in order, 01 to 08**. Each one saves the files the next one reads.
+3. Expect a few minutes for the slowest steps: reading the raw file in notebook 01, tuning 160 trees in notebook 03, and tuning 48 challenger trees in notebook 05. Notebook 07's forest search takes about 15–30 minutes, and notebook 08 about 20 minutes (mostly the 24 logistic fits and 32 boosting fits).
 4. Start the API and the demo from the project folder, each in its own terminal with the virtual environment active:
 
 ```bash
@@ -727,12 +859,13 @@ To call the API from PowerShell: `Invoke-RestMethod -Uri http://127.0.0.1:8000/s
 - Notebook 05 re-scores 2014 with the shared module and checks that the profit totals match notebook 04 to the dollar.
 - Notebook 06 checks that the API's input route reproduces the tested scores for all 282,787 test loans.
 - Notebook 07 checks that the saved trees reproduce notebook 05's ROC-AUC and budget returns before any comparison. The forests use `random_state=0`, and the bootstrap uses seed 0.
+- Notebook 08 checks that the saved trees and forests reproduce the 2014 ROC-AUC saved by notebooks 05 and 07, and that the tree rows of its budget tables match notebook 05, before anything new is judged. Logistic regression and gradient boosting use `random_state=0`, the KNN sample seed 0 and the bootstrap seed 0.
 - Saved `.joblib` models must be loaded with the same scikit-learn version that created them. The hosted demo pins its versions in `app/requirements.txt`; pinning the full project is on the next-steps list.
 
 ---
 
 ## Tech stack
 
-Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `IsotonicRegression`, `LogisticRegression`, permutation importance) · matplotlib · joblib · pyarrow · FastAPI · pydantic · uvicorn · Streamlit · Streamlit Community Cloud · JupyterLab · Git/GitHub
+Python · pandas · NumPy · scikit-learn (`Pipeline`, `ColumnTransformer`, `OneHotEncoder`, `DecisionTreeClassifier`, `DecisionTreeRegressor`, `RandomForestClassifier`, `HistGradientBoostingClassifier`, `LogisticRegression`, `KNeighborsClassifier`, `LinearRegression`, `Ridge`, `Lasso`, `SimpleImputer`, `StandardScaler`, `IsotonicRegression`, permutation importance) · matplotlib · joblib · pyarrow · FastAPI · pydantic · uvicorn · Streamlit · Streamlit Community Cloud · JupyterLab · Git/GitHub
 
-**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · ensemble methods (random forests) · model comparison with paired-bootstrap confidence intervals · drift analysis · explainable decisions with reason codes · shared, reusable scoring code · model serving with an API and a hosted demo · training-serving skew testing
+**Skills demonstrated:** leakage auditing · out-of-time validation · hyperparameter tuning on a later-year fold · probability calibration · regression trees for loss severity · credit-risk economics (PD, LGD, expected loss, realised profit) · policy evaluation in dollars · pre-registered testing · ensemble methods (random forests, gradient boosting with monotonic constraints) · regularised logistic regression (L1 and L2) · KNN · regularised linear regression · model selection under business requirements (explainability, size, speed, sensible behaviour) · model comparison with paired-bootstrap confidence intervals · drift analysis · explainable decisions with reason codes · shared, reusable scoring code · model serving with an API and a hosted demo · training-serving skew testing

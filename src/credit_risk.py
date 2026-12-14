@@ -1,6 +1,6 @@
 """Shared code for the LendingClub credit-risk project.
 
-Notebooks 05-07, the API and the demo import this file, so every step that scores a loan
+Notebooks 05-08, the API and the demo import this file, so every step that scores a loan
 is written once. Everything here uses only what is known on the application day,
 except realised_profit, which judges decisions afterwards.
 """
@@ -8,11 +8,13 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 CATEGORICAL = ["purpose", "home_ownership", "verification_status"]
@@ -65,6 +67,76 @@ def make_forest_model(features, min_frequency=1000, **forest_params):
     params = {"n_estimators": 200, "random_state": 0, "n_jobs": -1, **forest_params}
     return Pipeline([("prep", make_preprocessor(features, min_frequency)),
                      ("forest", RandomForestClassifier(**params))])
+
+
+# ---------------------------------------------------------------- other model families (notebook 08)
+LOG_MONEY = ["annual_inc", "loan_amnt", "revol_bal"]  # skewed amounts: $200k vs $100k matters less than $40k vs $20k
+
+# Directions a lender would insist on: a higher FICO score or income never raises the risk,
+# more debt, more recent credit inquiries or a bigger loan for the income never lowers it.
+RISK_DIRECTION = {"fico": -1, "annual_inc": -1, "dti": 1, "inq_last_6mths": 1, "loan_to_income": 1}
+
+
+def make_linear_preprocessor(features, min_frequency=1000):
+    """Preparation for models that need every column filled in and on one scale (logistic regression, KNN,
+    linear regression). Trees and forests do not need this.
+
+    Categories: one-hot, exactly as for the trees. Money columns: log, then scaled. Every other number:
+    gaps filled with the training median plus a 0/1 "was missing" column, then scaled to mean 0 and
+    standard deviation 1. Everything is learned from the training loans only.
+    """
+    categorical = [c for c in features if c in CATEGORICAL]
+    money = [c for c in features if c in LOG_MONEY]
+    numeric = [c for c in features if c not in CATEGORICAL and c not in LOG_MONEY]
+    blocks = [("categories", OneHotEncoder(min_frequency=min_frequency, handle_unknown="infrequent_if_exist",
+                                           sparse_output=False), categorical)]
+    if money:
+        blocks.append(("money", Pipeline([("fill", SimpleImputer(strategy="median", add_indicator=True)),
+                                          ("log", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
+                                          ("scale", StandardScaler())]), money))
+    blocks.append(("numbers", Pipeline([("fill", SimpleImputer(strategy="median", add_indicator=True)),
+                                        ("scale", StandardScaler())]), numeric))
+    return ColumnTransformer(blocks, verbose_feature_names_out=False)
+
+
+def make_logistic_model(features, C=1.0, l1_ratio=0.0, min_frequency=1000):
+    """Logistic regression. l1_ratio=0 is the ridge-style (L2) penalty, l1_ratio=1 the lasso-style (L1) penalty;
+    a smaller C means a stronger penalty."""
+    model = LogisticRegression(C=C, l1_ratio=l1_ratio, solver="liblinear" if l1_ratio > 0 else "lbfgs",
+                               max_iter=2000, random_state=0)
+    return Pipeline([("prep", make_linear_preprocessor(features, min_frequency)), ("logistic", model)])
+
+
+def make_boosting_model(features, min_frequency=1000, directions=True, **boost_params):
+    """Gradient boosting (scikit-learn's HistGradientBoostingClassifier). Like the trees, it needs no scaling and
+    handles missing values itself. With directions=True it must obey RISK_DIRECTION."""
+    prep = make_preprocessor(features, min_frequency).set_output(transform="pandas")
+    rules = {f: d for f, d in RISK_DIRECTION.items() if f in features} if directions else None
+    params = {"random_state": 0, "early_stopping": False, **boost_params}
+    return Pipeline([("prep", prep), ("boosting", HistGradientBoostingClassifier(monotonic_cst=rules, **params))])
+
+
+class ChunkedKNeighborsClassifier(KNeighborsClassifier):
+    """KNeighborsClassifier that scores rows in batches, so memory stays small however many loans are scored.
+
+    Scoring 280,000 loans at once with k=400 would hold 112 million neighbour distances and indices
+    (about 2 GB); batches of 20,000 need about 130 MB. The answers are identical.
+    """
+
+    def __init__(self, n_neighbors=100, *, chunk_size=20_000, n_jobs=None):
+        super().__init__(n_neighbors=n_neighbors, n_jobs=n_jobs)
+        self.chunk_size = chunk_size
+
+    def predict_proba(self, X):
+        X = np.asarray(X)
+        score = super().predict_proba
+        return np.vstack([score(X[i:i + self.chunk_size]) for i in range(0, len(X), self.chunk_size)])
+
+
+def make_knn_model(features, n_neighbors=100, min_frequency=1000):
+    """k-nearest neighbours: the PD is the default rate of the k most similar training borrowers."""
+    return Pipeline([("prep", make_linear_preprocessor(features, min_frequency)),
+                     ("knn", ChunkedKNeighborsClassifier(n_neighbors=n_neighbors, n_jobs=-1))])
 
 
 # ---------------------------------------------------------------- calibration
@@ -241,7 +313,9 @@ def describe_condition(column, went_left, threshold, value_missing):
 
 
 def _base_feature(column):
-    """purpose_car -> purpose; numeric columns stay as they are."""
+    """purpose_car -> purpose; missingindicator_dti -> dti; numeric columns stay as they are."""
+    if column.startswith("missingindicator_"):
+        return column[len("missingindicator_"):]
     for cat in CATEGORICAL:
         if column.startswith(cat + "_"):
             return cat
@@ -297,6 +371,15 @@ _COUNT = {
     "mort_acc": "{v} mortgage accounts",
     "mths_since_last_delinq": "last delinquency {v} months ago",
 }
+_COUNT_ONE = {
+    "inq_last_6mths": "1 credit inquiry in the last 6 months",
+    "delinq_2yrs": "1 delinquency in the last 2 years",
+    "pub_rec": "1 public record",
+    "pub_rec_bankruptcies": "1 bankruptcy on record",
+    "total_acc": "1 credit account in total",
+    "mort_acc": "1 mortgage account",
+    "mths_since_last_delinq": "last delinquency 1 month ago",
+}
 _PERCENT_VALUE = {"dti": "debt-to-income ratio of {v}%", "revol_util": "credit card utilisation of {v}%",
                   "int_rate": "interest rate of {v}%"}
 _MONEY_VALUE = {"annual_inc": "annual income of ${m}", "loan_amnt": "loan amount of ${m}",
@@ -332,6 +415,8 @@ def describe_value(feature, value):
     if feature in _PERCENT_VALUE:
         return _PERCENT_VALUE[feature].format(v=f"{value:.1f}")
     if feature in _COUNT:
+        if round(value) == 1 and feature in _COUNT_ONE:
+            return _COUNT_ONE[feature]
         return _COUNT[feature].format(v=f"{value:.0f}")
     return f"{FRIENDLY.get(feature, feature)} of {value:.2f}"
 
@@ -395,6 +480,44 @@ def forest_reasons(X, contributions, max_reasons=4):
         results.append([{"feature": FRIENDLY.get(f, CATEGORY_LABEL.get(f, f)),
                          "reason": describe_value(f, X.at[idx, f]), "rise": float(rise)}
                         for f, rise in top.items()])
+    return results
+
+
+# ---------------------------------------------------------------- logistic regression explanations (notebook 08)
+def linear_reference(pipeline, X_train):
+    """The average prepared training applicant: the point every logistic-regression reason is measured from."""
+    return np.asarray(pipeline.named_steps["prep"].transform(X_train), dtype=float).mean(axis=0)
+
+
+def linear_contributions(pipeline, X, reference):
+    """Each feature's push on the log-odds of default, compared with the average training applicant.
+
+    For every prepared column: weight x (applicant's value - average value). Category and "was missing"
+    columns are added back to their feature. A positive number raises the risk; exp(number) is how many
+    times it multiplies the odds of default. The intercept plus the reference push plus a row's sum
+    gives the model's log-odds for that applicant exactly.
+    """
+    prep = pipeline.named_steps["prep"]
+    weights = pipeline.named_steps["logistic"].coef_.ravel()
+    columns = prep.get_feature_names_out()
+    pushes = (np.asarray(prep.transform(X), dtype=float) - reference) * weights
+    per_column = pd.DataFrame(pushes, index=X.index, columns=columns)
+    return per_column.T.groupby([_base_feature(c) for c in columns], sort=False).sum().T
+
+
+def linear_reasons(X, contributions, max_reasons=4, min_push=0.01):
+    """For each row: the features that raised the odds of default most, biggest first, at most max_reasons.
+
+    A feature counts as a reason only if it multiplies the odds by at least exp(min_push) (about x1.01),
+    so tiny effects are not presented as reasons.
+    Returns one list per row of dicts: feature, reason text (the applicant's own value) and odds multiplier.
+    """
+    results = []
+    for idx, row in contributions.iterrows():
+        top = row[row >= min_push].sort_values(ascending=False).head(max_reasons)
+        results.append([{"feature": FRIENDLY.get(f, CATEGORY_LABEL.get(f, f)),
+                         "reason": describe_value(f, X.at[idx, f]), "odds_multiplier": float(np.exp(push))}
+                        for f, push in top.items()])
     return results
 
 
