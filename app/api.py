@@ -119,7 +119,9 @@ def _example_card(title, application, result):
     reasons_html = "".join(
         f"<li>{escape(r['reason'][0].upper() + r['reason'][1:])} "
         f"<span class='muted'>(+{r['raises_default_rate_by_points']:.1f} points)</span></li>"
-        for r in result["reasons"]) or f"<li>{escape(WORDS['no_reasons'])}</li>"
+        for r in result["reasons"])
+    reasons_html = (f"<ol>{reasons_html}</ol>" if reasons_html
+                    else f"<p class='note'>{escape(WORDS['no_reasons'])}</p>")
     return f"""
     <section class="card">
       <h2>{escape(title)}</h2>
@@ -137,7 +139,7 @@ def _example_card(title, application, result):
         </div>
       </div>
       <h3>Reasons</h3>
-      <ol>{reasons_html}</ol>
+      {reasons_html}
     </section>"""
 
 
@@ -175,6 +177,7 @@ def home():
   .numbers span {{ display: block; font-size: 20px; font-weight: 700; color: #1d2430; }}
   ol {{ margin: 4px 0 0; padding-left: 22px; font-size: 14px; }}
   ol li {{ margin: 3px 0; }}
+  .note {{ margin: 4px 0 0; font-size: 14px; }}
   .muted {{ color: #6b7685; font-size: 13px; }}
   footer {{ font-size: 13px; color: #6b7685; line-height: 1.6; }}
   code {{ background: #eef0f3; padding: 1px 5px; border-radius: 4px; }}
