@@ -3,6 +3,8 @@
 Run from the project folder, with the virtual environment active:
 
     streamlit run app/demo.py
+
+It serves Random forest v1 (notebook 09) and can switch to the earlier decision tree v1 for comparison.
 """
 from pathlib import Path
 import sys
@@ -16,18 +18,24 @@ import credit_risk as cr  # noqa: E402
 
 st.set_page_config(page_title="Credit decision demo", layout="wide")
 
+MODEL_FILES = {
+    "Random forest v1 (current model)": "serving_bundle_forest_v1.joblib",
+    "Decision tree v1 (previous model)": "serving_bundle_v1.joblib",
+}
+
 
 @st.cache_resource
-def load_bundle():
-    return joblib.load(ROOT / "models" / "serving_bundle_v1.joblib")
-
-
-bundle = load_bundle()
-info = bundle["model_info"]
+def load_bundle(file_name):
+    return joblib.load(ROOT / "models" / file_name)
 
 
 def money(x):
     return f"-${abs(x):,.0f}" if x < 0 else f"${x:,.0f}"
+
+
+def short(model_label):
+    return model_label.split(" (")[0]
+
 
 PURPOSES = ["debt_consolidation", "credit_card", "home_improvement", "other", "major_purchase", "small_business",
             "car", "medical", "moving", "vacation", "house", "wedding", "renewable_energy", "educational"]
@@ -52,6 +60,25 @@ PRESETS = {
         "bankruptcies": 0, "total_credit_accounts": 9, "revolving_balance": 9000, "credit_card_utilisation": 85.0,
     },
 }
+
+# ------------------------------------------------------------------ which model
+st.title("Credit decision demo")
+model_label = st.radio("Model", options=list(MODEL_FILES), index=0, horizontal=True,
+                       help="The random forest replaced the decision tree after beating it in a one-time test on "
+                            "2015 loans. Switch to compare their answers for the same application.")
+other_label = next(label for label in MODEL_FILES if label != model_label)
+bundle, other_bundle = load_bundle(MODEL_FILES[model_label]), load_bundle(MODEL_FILES[other_label])
+info, words = bundle["model_info"], cr.describe_model(bundle)
+calibration = bundle["calibrator"]["method"]
+
+caption = (f"{short(model_label)}: {words['model']} trained on 2010-2013 LendingClub loans, {calibration} calibration "
+           "fitted on 2014 and tested once on 2015.")
+test_2015 = info.get("test_2015")
+if test_2015 and test_2015.get("roc_auc_gain_over_tree_v1") is not None:
+    low, high = test_2015["gain_95_interval"]
+    caption += (f" On 2015 loans it ranked risk better than the decision tree (ROC-AUC {test_2015['roc_auc']:.3f}, "
+                f"a gain of {test_2015['roc_auc_gain_over_tree_v1']:+.3f}, 95% interval {low:+.3f} to {high:+.3f}).")
+st.caption(caption + " Every result below is calculated live from the form on the left.")
 
 # ------------------------------------------------------------------ the form
 sb = st.sidebar
@@ -120,10 +147,7 @@ min_return = sb.slider("Approve if expected return is at least (%)", min_value=-
 
 # ------------------------------------------------------------------ the result
 result = cr.decide([application], bundle, min_return)[0]
-
-st.title("Credit decision demo")
-st.caption("Decision-tree models trained on 2010-2013 LendingClub loans, calibrated on 2014 and tested once on 2015. "
-           "Every result below is calculated live from the form on the left.")
+other = cr.decide([application], other_bundle, min_return)[0]
 
 if result["decision"] == "approve":
     st.success(f"Approve. {result['decision_note']}.")
@@ -132,7 +156,7 @@ else:
 
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Probability of default", f"{result['probability_of_default']:.1%}",
-          help="Chance this loan defaults, from the PD tree after isotonic calibration")
+          help=f"Chance this loan defaults, from {words['model']} after {calibration} calibration")
 c2.metric("Loss if it defaults", f"{result['loss_given_default']:.0%} of the loan",
           help="Share of the loan expected to be lost if the borrower defaults (LGD)")
 c3.metric("Expected profit", money(result["expected_profit"]), f"{result['expected_return']:.1%} of the loan",
@@ -143,6 +167,11 @@ st.markdown(
     f"This loan's expected return is higher than **{result['expected_return_percentile']:.0f}%** of 2014 loans. "
     f"Across all 2014 loans, the realised return was **{info['market_return_2014']:.1%}** over the loans' life."
 )
+st.caption(
+    f"For comparison, the {short(other_label).lower()} gives a probability of default of "
+    f"{other['probability_of_default']:.1%}, expected profit of {money(other['expected_profit'])}, risk band "
+    f"{other['risk_band']} of 10, and would **{other['decision']}**."
+)
 
 st.subheader("Reasons")
 if result["reasons"]:
@@ -150,7 +179,10 @@ if result["reasons"]:
         f"{i}. {r['reason'][0].upper() + r['reason'][1:]} (raised the default rate by "
         f"{r['raises_default_rate_by_points']:.1f} points)" for i, r in enumerate(result["reasons"], start=1)))
 else:
-    st.markdown("No split on this applicant's path raised the default rate above the level before it.")
+    note = words["no_reasons"]
+    if result["decision"] == "refer":
+        note += " The referral is about price: at this interest rate, the expected return is below the cut-off."
+    st.markdown(note)
 
 with st.expander("How the numbers are calculated"):
     st.markdown(
@@ -158,8 +190,7 @@ with st.expander("How the numbers are calculated"):
         f"{money(application['loan_amount'])} = {money(result['interest_if_repaid'])} of interest.\n"
         f"- **Expected loss** = PD × LGD × loan amount = {money(result['expected_loss'])}.\n"
         f"- **Expected profit** = (1 − PD) × interest if repaid − expected loss = {money(result['expected_profit'])}.\n"
-        "- **Reasons** follow this applicant's path down the PD tree: each split that moved them into a group "
-        "with a higher default rate is a reason, biggest rise first, at most four.\n"
+        f"- **Reasons**: {words['reasons']}\n"
         "- **Why refer instead of decline**: in the 2014-2015 backtests no automatic decline rule earned more "
         "than approving everyone, so loans below the cut-off go to a person with the reasons attached."
     )

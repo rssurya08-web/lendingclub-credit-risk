@@ -469,14 +469,17 @@ def forest_contributions(pipeline, X, node_rates):
     return base / n, per_feature
 
 
-def forest_reasons(X, contributions, max_reasons=4):
+def forest_reasons(X, contributions, max_reasons=4, min_rise=0.0):
     """For each row: the features whose net effect raised the default rate most, biggest first, at most max_reasons.
 
+    A forest spreads small effects over many features, so it nearly always finds four that raised the rate a
+    little. With min_rise > 0 (0.005 = half a point), smaller effects are not presented as reasons. The default,
+    0, keeps notebook 07's behaviour.
     Returns one list per row of dicts: feature, reason text (the applicant's own value) and rise in default rate.
     """
     results = []
     for idx, row in contributions.iterrows():
-        top = row[row > 0].sort_values(ascending=False).head(max_reasons)
+        top = row[(row > 0) & (row >= min_rise)].sort_values(ascending=False).head(max_reasons)
         results.append([{"feature": FRIENDLY.get(f, CATEGORY_LABEL.get(f, f)),
                          "reason": describe_value(f, X.at[idx, f]), "rise": float(rise)}
                         for f, rise in top.items()])
@@ -567,19 +570,46 @@ def application_features(applications):
     return X
 
 
+def describe_model(bundle):
+    """Plain-English wording about the PD model in a serving bundle, for the API and the demo.
+
+    Returns a dict: model (what it is), reasons (how its reasons are found) and no_reasons (what to say
+    when an applicant has none).
+    """
+    m = bundle["model_info"]["pd_model"]
+    if m["type"] == "RandomForestClassifier":
+        minimum = bundle.get("min_reason_rise", 0.0) * 100
+        return {
+            "model": f"a random forest of {m['trees']} decision trees",
+            "reasons": (f"For each of the forest's {m['trees']} trees, every split on the applicant's path changes the "
+                        "default rate of the training loans, and the change is credited to the feature the split "
+                        "used. The credits are averaged over the trees. The features that raised the default rate "
+                        f"most are the reasons, biggest first, at most four, each at least {minimum:.1f} points."),
+            "no_reasons": f"No feature raised this applicant's default rate by {minimum:.1f} points or more.",
+        }
+    return {
+        "model": f"a decision tree with {m['leaves']} leaves",
+        "reasons": ("Reasons follow the applicant's path down the PD tree: each split that moved them into a group "
+                    "with a higher default rate is a reason, biggest rise first, at most four."),
+        "no_reasons": "No split on this applicant's path raised the default rate above the level before it.",
+    }
+
+
 def risk_bands(pd_values, bundle):
     """Risk band from 1 (safest tenth of 2014 loans by PD) to 10 (riskiest tenth).
 
-    Isotonic calibration gives many applicants exactly the same PD (one step). Each step gets
+    Isotonic calibration (the tree) gives many applicants exactly the same PD (one step). Each step gets
     the band of its middle percentile, so applicants with the same PD always share a band and
     a large step cannot squeeze a neighbouring band to nothing.
+    Platt calibration (the forest) gives every applicant their own PD, so the band edges are simply
+    the nine deciles of 2014 PDs (pd_band_edges).
     """
     pd_values = np.asarray(pd_values, dtype=float)
     if "pd_steps" in bundle:
         steps = bundle["pd_steps"]
         percentile = np.interp(pd_values, steps["values"], steps["mid_percentile"])
         return np.minimum(10, (percentile * 10).astype(int) + 1)
-    return np.searchsorted(bundle["pd_band_edges"], pd_values, side="right") + 1  # older bundles
+    return np.searchsorted(bundle["pd_band_edges"], pd_values, side="right") + 1
 
 
 def decide(applications, bundle, min_expected_return=0.0):
@@ -588,11 +618,19 @@ def decide(applications, bundle, min_expected_return=0.0):
     A loan whose expected return reaches min_expected_return is approved. Any other loan is
     referred to an underwriter instead of being declined automatically, because in the
     2014-2015 backtests no automatic decline rule earned more than approving everyone
-    (notebook 05). Reasons are the splits on the applicant's path that raised the default rate.
+    (notebook 05). Reasons depend on the model in the bundle:
+    - decision tree: the splits on the applicant's path that raised the default rate (notebook 05);
+    - random forest: the features whose net effect over all the trees raised the default rate most,
+      ignoring effects below the bundle's min_reason_rise (notebooks 07 and 09).
     """
     X = application_features(applications)
     s = score(X, bundle, use_lgd_tree=bundle.get("use_lgd_tree", True))
-    reasons = reason_codes(bundle["pd_model"], X[bundle["features"]], bundle["node_rates"])
+    pipeline, features = bundle["pd_model"], X[bundle["features"]]
+    if "forest" in pipeline.named_steps:
+        contributions = forest_contributions(pipeline, features, bundle["node_rates"])[1]
+        reasons = forest_reasons(features, contributions, min_rise=bundle.get("min_reason_rise", 0.0))
+    else:
+        reasons = reason_codes(pipeline, features, bundle["node_rates"])
     bands = risk_bands(s["pd"].to_numpy(), bundle)
     results = []
     for i, idx in enumerate(X.index):

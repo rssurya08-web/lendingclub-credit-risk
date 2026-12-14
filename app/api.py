@@ -22,10 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import credit_risk as cr  # noqa: E402
 from schemas import EXAMPLE_APPLICATION, STRETCHED_APPLICATION, Application, ScoreResponse  # noqa: E402
 
-BUNDLE_PATH = ROOT / "models" / "serving_bundle_v1.joblib"
+BUNDLE_PATH = ROOT / "models" / "serving_bundle_forest_v1.joblib"
 if not BUNDLE_PATH.exists():
-    raise RuntimeError(f"{BUNDLE_PATH} not found: run notebooks/06_serving_api_and_demo.ipynb first")
+    raise RuntimeError(f"{BUNDLE_PATH} not found: run notebooks/09_serve_forest_v1.ipynb first")
 BUNDLE = joblib.load(BUNDLE_PATH)
+WORDS = cr.describe_model(BUNDLE)  # plain-English wording about the model being served
 
 DESCRIPTION = """
 Send one loan application and get back a lending decision **with its reasons**.
@@ -43,10 +44,10 @@ Send one loan application and get back a lending decision **with its reasons**.
 
 Enter something impossible (for example a FICO score of 900) and the service refuses it with code **422** and a message saying why.
 
-The models are decision trees trained on 2010-2013 LendingClub loans, calibrated on 2014 and tested once on 2015.
+The model is MODEL_WORDS, trained on 2010-2013 LendingClub loans, calibrated on 2014 and tested once on 2015.
 For a plain-English overview with a worked example, open the [home page](/). For a point-and-click form, run
 `streamlit run app/demo.py`.
-"""
+""".replace("MODEL_WORDS", WORDS["model"])
 
 TAGS = [
     {"name": "Decisions", "description": "Score a loan application"},
@@ -81,8 +82,8 @@ def score_application(
         description="Approve when expected profit per dollar lent is at least this. 0 = never lend at an expected loss; 0.02 = 2%"),
 ):
     """Returns the probability of default, the share of the loan lost if it defaults, expected profit,
-    a decision (approve, or refer to an underwriter) and up to four reasons from the applicant's path down
-    the decision tree."""
+    a decision (approve, or refer to an underwriter) and up to four reasons: the features that raised this
+    applicant's default rate the most."""
     try:
         result = cr.decide([application.model_dump()], BUNDLE, min_expected_return)[0]
     except ValueError as err:
@@ -118,7 +119,7 @@ def _example_card(title, application, result):
     reasons_html = "".join(
         f"<li>{escape(r['reason'][0].upper() + r['reason'][1:])} "
         f"<span class='muted'>(+{r['raises_default_rate_by_points']:.1f} points)</span></li>"
-        for r in result["reasons"]) or "<li>No split on this applicant's path raised the default rate.</li>"
+        for r in result["reasons"]) or f"<li>{escape(WORDS['no_reasons'])}</li>"
     return f"""
     <section class="card">
       <h2>{escape(title)}</h2>
@@ -183,10 +184,10 @@ def home():
   <p class="lead">Send one loan application and get back the chance it defaults, how much would be lost,
   the expected profit, a decision, and the reasons behind it.</p>
   <ul class="steps">
-    <li><b>1. Risk</b>A decision tree estimates the probability of default from the application.</li>
+    <li><b>1. Risk</b>{escape(WORDS['model'][0].upper() + WORDS['model'][1:])} estimates the probability of default from the application.</li>
     <li><b>2. Money</b>Expected profit = interest if repaid, minus the likely loss if it is not.</li>
     <li><b>3. Decision</b>Approve, or refer to an underwriter. The model never declines on its own.</li>
-    <li><b>4. Reasons</b>Up to four, taken from the applicant's own path down the tree.</li>
+    <li><b>4. Reasons</b>Up to four: the features that raised the applicant's default rate the most.</li>
   </ul>
   <div class="buttons">
     <a class="primary" href="/docs">Try your own application</a>
@@ -196,7 +197,7 @@ def home():
   {_example_card("Example 2: a stretched applicant at a low rate", STRETCHED_APPLICATION, stretched)}
   <footer>
     Both examples are scored live by the model this service is running.<br>
-    Model {escape(str(info['version']))}: decision trees trained on 2010-2013 LendingClub loans,
+    Model {escape(str(info['version']))}: {escape(WORDS['model'])} trained on 2010-2013 LendingClub loans,
     {escape(str(info['calibration']))}, tested once on 2015 loans.
     For a point-and-click form, run <code>streamlit run app/demo.py</code>.
   </footer>

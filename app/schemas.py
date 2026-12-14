@@ -1,7 +1,7 @@
 """What the API accepts (one loan application) and what it returns (a decision with reasons).
 
 Field names are plain English; src/credit_risk.py maps each one to the model column it feeds.
-Optional fields may be left empty (null): the trees were trained with missing values and
+Optional fields may be left empty (null): the models were trained with missing values and
 handle them the same way here.
 """
 from typing import List, Literal, Optional
@@ -59,8 +59,9 @@ class Application(BaseModel):
 
 
 class Reason(BaseModel):
-    reason: str = Field(description="A split on the applicant's path down the PD tree that raised the default rate")
-    raises_default_rate_by_points: float = Field(description="Rise in the training default rate at that split")
+    reason: str = Field(description="Something about the applicant that raised their default rate, in plain English")
+    raises_default_rate_by_points: float = Field(
+        description="How much it raised the default rate, in percentage points (for the random forest: averaged over its trees)")
 
 
 class ScoreResponse(BaseModel):
@@ -75,5 +76,5 @@ class ScoreResponse(BaseModel):
     expected_return: float = Field(description="Expected profit per dollar lent")
     risk_band: int = Field(description="1 = safest tenth of 2014 loans by PD, 10 = riskiest tenth")
     expected_return_percentile: float = Field(description="Share of 2014 loans with a lower expected return, %")
-    reasons: List[Reason] = Field(description="Up to four, biggest rise first")
+    reasons: List[Reason] = Field(description="Up to four, biggest rise first; the random forest shows only rises of at least 0.5 points")
     model_version: str
